@@ -108,7 +108,7 @@ struct MixtapeBackupSettingsView: View {
                 Text("Playlists locales, épingles, historique et réglages. Les fichiers audio et les connexions aux comptes ne sont pas inclus.")
             }
             if let archive = pending {
-                Section("Sauvegarde sélectionnée") {
+                Section {
                     LabeledContent("Playlists", value: "\(archive.playlists.count)")
                     LabeledContent("Morceaux dans les playlists", value: "\(archive.playlists.reduce(0) { $0 + $1.songs.count })")
                     LabeledContent("Historique", value: "\(archive.history.count)")
@@ -120,6 +120,8 @@ struct MixtapeBackupSettingsView: View {
                         } catch { report(error.localizedDescription) }
                     }
                     Button("Annuler", role: .cancel) { pending = nil }
+                } header: {
+                    Text("Sauvegarde sélectionnée")
                 } footer: {
                     Text("Les morceaux manquants seront ajoutés aux playlists correspondantes. Les réglages sauvegardés remplaceront les réglages actuels.")
                 }
