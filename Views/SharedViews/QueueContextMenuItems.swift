@@ -16,3 +16,16 @@ struct QueueContextMenuItems: View {
         }
     }
 }
+
+/// A one-tap alternative to the menu for compact result/list rows.
+struct QueueQuickAddButton: View {
+    @Injected(\.playerManager) private var player
+    let song: Song
+    var body: some View {
+        Button { player.addToQueue([song]) } label: {
+            Image(systemName: "text.badge.plus").frame(width: 44, height: 44)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("Ajouter à la file : \(song.title)"))
+    }
+}

@@ -245,7 +245,7 @@ struct PlayerBarCover: View {
 
     @ViewBuilder
     private func bottomActions() -> some View {
-        HStack(spacing: 24) {
+        HStack(spacing: 10) {
             // Shuffle
             Button {
                 viewModel.toggleShuffle()
@@ -335,6 +335,7 @@ struct PlayerBarCover: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Repeat")
             .accessibilityValue(viewModel.repeatAccessibilityValue)
+            MixtapeSleepTimerButton()
         }
     }
 }
@@ -375,6 +376,7 @@ struct MPVolumeSlider: UIViewRepresentable {
 /// outside that rendering dependency so an open menu is not rebuilt or closed.
 /// In particular, do not read player progress in this View's body.
 private struct MixtapeStableTrackActions: View, Equatable {
+    @State private var showVersions = false
     let song: Song
     let sourcePlaylist: Playlist?
     let playerViewModel: PlayerViewModel
@@ -410,6 +412,7 @@ private struct MixtapeStableTrackActions: View, Equatable {
             QueueContextMenuItems(song: song)
             MixtapeQuickAddMenu(song: song)
             DownloadContextMenuItems(song: song)
+            ChooseSongVersionMenuItem(song: song) { showVersions = true }
 
             if let playlist = sourcePlaylist {
                 Divider()
@@ -425,6 +428,9 @@ private struct MixtapeStableTrackActions: View, Equatable {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .accessibilityLabel("Options du morceau")
+        .sheet(isPresented: $showVersions) {
+            NavigationStack { OtherSongVersionsView(song: song) }
+        }
     }
 }
 #endif

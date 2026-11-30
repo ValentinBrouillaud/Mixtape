@@ -27,6 +27,17 @@ final class DownloadManager: NSObject, DownloadManagerProtocol {
     /// Saved playlists/albums with their associated song IDs.
     private(set) var playlists: [DownloadedPlaylist] = []
 
+    /// False until the first path update: downloads never guess that cellular is Wi-Fi.
+    private(set) var isNetworkAvailable = false
+    private(set) var isWiFiAvailable = false
+    private(set) var hasNetworkStatus = false
+
+    @ObservationIgnored private var networkObserver: DownloadNetworkObserver?
+    @ObservationIgnored private var defaultsObserver: NSObjectProtocol?
+    @ObservationIgnored private var foregroundObserver: NSObjectProtocol?
+    @ObservationIgnored private var reservedDownloadBytes: [String: Int64] = [:]
+    @ObservationIgnored private var appliedPreferences = DownloadPreferences()
+
     /// Whether any download is currently in progress.
     var isDownloading: Bool {
         activeTasks.contains { $0.state == .downloading || $0.state == .fetchingURL }
@@ -91,6 +102,7 @@ final class DownloadManager: NSObject, DownloadManagerProtocol {
         )
         config.sessionSendsLaunchEvents = true
         config.isDiscretionary = false
+        config.allowsCellularAccess = !DownloadPreferences(defaults: .standard).wifiOnly
         let session = URLSession(
             configuration: config,
             delegate: self,
@@ -130,6 +142,7 @@ final class DownloadManager: NSObject, DownloadManagerProtocol {
         self.skipPersistence = false
         super.init()
         loadCatalog()
+        startDownloadPolicyMonitoring()
         reconcileWithSession()
     }
 
@@ -139,7 +152,12 @@ final class DownloadManager: NSObject, DownloadManagerProtocol {
         super.init()
         if !skipPersistence {
             loadCatalog()
+            startDownloadPolicyMonitoring()
             reconcileWithSession()
+        } else {
+            hasNetworkStatus = true
+            isNetworkAvailable = true
+            isWiFiAvailable = true
         }
     }
 
@@ -171,6 +189,105 @@ final class DownloadManager: NSObject, DownloadManagerProtocol {
             return nil
         }
         return fileURL
+    }
+
+    // MARK: - Network and storage policy
+
+    private func startDownloadPolicyMonitoring() {
+        appliedPreferences = DownloadPreferences(defaults: .standard)
+        networkObserver = DownloadNetworkObserver { [weak self] connected, wifi in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.hasNetworkStatus = true
+                self.isNetworkAvailable = connected
+                self.isWiFiAvailable = wifi
+                self.refreshDownloadPolicy()
+            }
+        }
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.appliedPreferences != DownloadPreferences(defaults: .standard) else { return }
+                self.refreshDownloadPolicy()
+            }
+        }
+        #if os(iOS)
+        foregroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.refreshDownloadPolicy() }
+        }
+        #endif
+    }
+
+    /// Re-evaluate paused entries after a setting, connection or free-space change.
+    func refreshDownloadPolicy() {
+        let preferences = DownloadPreferences(defaults: .standard)
+        let enforceCellularRestriction = preferences.wifiOnly && !appliedPreferences.wifiOnly
+        appliedPreferences = preferences
+        let block = networkBlock
+        if block != nil || enforceCellularRestriction {
+            let running = activeTasks.filter { $0.state == .downloading || $0.state == .fetchingURL }.map(\.id)
+            for id in running { pauseForPolicy(videoId: id, reason: block ?? .wifiRequired) }
+        }
+        for index in activeTasks.indices where activeTasks[index].state == .paused || activeTasks[index].state == .pending {
+            activeTasks[index].state = block == nil ? .pending : .paused
+            activeTasks[index].error = block?.message
+        }
+        saveCatalog()
+        Task { await processQueue() }
+    }
+
+    private var networkBlock: DownloadAdmissionPolicy.BlockReason? {
+        DownloadAdmissionPolicy.networkBlock(known: hasNetworkStatus, connected: isNetworkAvailable,
+            wifi: isWiFiAvailable, wifiOnly: DownloadPreferences(defaults: .standard).wifiOnly)
+    }
+
+    private var availableDiskBytes: Int64? {
+        let values = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory())
+        return (values?[.systemFreeSize] as? NSNumber)?.int64Value
+    }
+
+    private func reservedBytes(excluding videoId: String) -> Int64 {
+        reservedDownloadBytes.filter { $0.key != videoId }.values.reduce(0, +)
+    }
+
+    private func pauseForPolicy(videoId: String, reason: DownloadAdmissionPolicy.BlockReason) {
+        guard let index = activeTasks.firstIndex(where: { $0.id == videoId }) else { return }
+        let oldToken = attemptTokens.removeValue(forKey: videoId)
+        segmentedDownloadTasks.removeValue(forKey: videoId)?.cancel()
+        reservedDownloadBytes.removeValue(forKey: videoId)
+        if let oldToken { legacyFinalizationTasks.removeValue(forKey: oldToken)?.cancel() }
+        let legacyIDs = taskIdentifierToVideoId.filter { $0.value == videoId }.map(\.key)
+        for id in legacyIDs {
+            taskIdentifierToVideoId.removeValue(forKey: id)
+            legacyTaskTokens.removeValue(forKey: id)
+        }
+        if !legacyIDs.isEmpty {
+            getDownloadSession().getAllTasks { tasks in
+                for task in tasks where legacyIDs.contains(task.taskIdentifier) { task.cancel() }
+            }
+        }
+        activeTasks[index].state = .paused
+        activeTasks[index].progress = 0
+        activeTasks[index].error = reason.message
+        saveCatalog()
+    }
+
+    func retryAllFailed() async {
+        for index in activeTasks.indices where activeTasks[index].state == .failed {
+            activeTasks[index].state = .pending
+            activeTasks[index].progress = 0
+            activeTasks[index].error = nil
+        }
+        saveCatalog()
+        await processQueue()
+    }
+
+    func missingSongIDs(for playlist: DownloadedPlaylist) -> [String] {
+        var seen: Set<String> = []
+        return playlist.songIds.filter { seen.insert($0).inserted && !isDownloaded(videoId: $0) }
     }
 
     // MARK: - Download Actions
@@ -268,6 +385,7 @@ final class DownloadManager: NSObject, DownloadManagerProtocol {
 
     func cancel(videoId: String) {
         repairTasks.removeValue(forKey: videoId)?.task.cancel()
+        reservedDownloadBytes.removeValue(forKey: videoId)
         if let taskId = taskIdentifierToVideoId.first(where: { $0.value == videoId })?.key {
             getDownloadSession().getAllTasks { tasks in
                 tasks.first { $0.taskIdentifier == taskId }?.cancel()
@@ -312,6 +430,7 @@ final class DownloadManager: NSObject, DownloadManagerProtocol {
 
         downloads.removeAll { $0.id == videoId }
         saveCatalog()
+        refreshDownloadPolicy()
         logger.info("Deleted download: \(videoId)")
     }
 
@@ -323,6 +442,7 @@ final class DownloadManager: NSObject, DownloadManagerProtocol {
         taskIdentifierToVideoId.removeAll()
         legacyTaskTokens.removeAll()
         attemptTokens.removeAll()
+        reservedDownloadBytes.removeAll()
         for repair in repairTasks.values { repair.task.cancel() }
         repairTasks.removeAll()
         for (_, task) in segmentedDownloadTasks { task.cancel() }
@@ -344,6 +464,14 @@ final class DownloadManager: NSObject, DownloadManagerProtocol {
 
     private func processQueue() async {
         guard !isReconcilingSession else { return }
+        if let reason = networkBlock {
+            for index in activeTasks.indices where activeTasks[index].state == .pending {
+                activeTasks[index].state = .paused
+                activeTasks[index].error = reason.message
+            }
+            saveCatalog()
+            return
+        }
         // Reserve every slot before yielding to a resolver. Reentrant callers see
         // the reserved state rather than a stale snapshot of pending songs.
         let activeCount = activeTasks.filter { $0.state == .downloading || $0.state == .fetchingURL }.count
@@ -365,6 +493,13 @@ final class DownloadManager: NSObject, DownloadManagerProtocol {
                 if self.attemptTokens[videoId] == token {
                     self.segmentedDownloadTasks.removeValue(forKey: videoId)
                     self.attemptTokens.removeValue(forKey: videoId)
+                    self.reservedDownloadBytes.removeValue(forKey: videoId)
+                    // A completed/failed worker released its reservation. Retry other
+                    // waiting entries once; policy-rejected workers never enter here.
+                    for index in self.activeTasks.indices where self.activeTasks[index].state == .paused {
+                        self.activeTasks[index].state = .pending
+                        self.activeTasks[index].error = nil
+                    }
                 }
                 await self.processQueue()
             }
@@ -403,6 +538,23 @@ final class DownloadManager: NSObject, DownloadManagerProtocol {
                 return
             case .success(let stream):
                 guard let index = activeTasks.firstIndex(where: { $0.id == videoId }) else { return }
+                let preferences = DownloadPreferences(defaults: .standard)
+                if let reason = networkBlock {
+                    pauseForPolicy(videoId: videoId, reason: reason)
+                    return
+                }
+                let others = reservedBytes(excluding: videoId)
+                let freeDisk = availableDiskBytes
+                let maximumBytes = DownloadAdmissionPolicy.maximumTransferBytes(completed: totalDownloadSize,
+                    reserved: others, limit: preferences.storageLimitBytes, freeDisk: freeDisk)
+                let required = stream.format.contentLengthBytes.flatMap { $0 > 0 ? $0 : nil }
+                    ?? max(1, maximumBytes)
+                if let reason = DownloadAdmissionPolicy.storageBlock(completed: totalDownloadSize,
+                    reserved: others, required: required, limit: preferences.storageLimitBytes, freeDisk: freeDisk) {
+                    pauseForPolicy(videoId: videoId, reason: reason)
+                    return
+                }
+                reservedDownloadBytes[videoId] = required
                 activeTasks[index].state = .downloading
                 activeTasks[index].progress = 0
                 saveCatalog()
@@ -411,7 +563,8 @@ final class DownloadManager: NSObject, DownloadManagerProtocol {
                     let temporary = try await MixtapeHTTPAudioTransfer.fetch(
                         url: stream.streamURL,
                         expectedBytes: stream.format.contentLengthBytes ?? 0,
-                        userAgent: stream.client.userAgent
+                        userAgent: stream.client.userAgent,
+                        allowsCellularAccess: !preferences.wifiOnly, maximumBytes: maximumBytes
                     ) { [weak self] fraction in
                         guard let self, self.isCurrentAttempt(videoId: videoId, token: token),
                               let i = self.activeTasks.firstIndex(where: { $0.id == videoId }) else { return }
@@ -424,6 +577,20 @@ final class DownloadManager: NSObject, DownloadManagerProtocol {
                     return
                 } catch {
                     guard isCurrentAttempt(videoId: videoId, token: token) else { return }
+                    if let reason = networkBlock {
+                        pauseForPolicy(videoId: videoId, reason: reason)
+                        return
+                    }
+                    if let connection = error as? URLError,
+                       connection.code == .notConnectedToInternet || (connection.code == .dataNotAllowed && preferences.wifiOnly) {
+                        pauseForPolicy(videoId: videoId, reason: preferences.wifiOnly ? .wifiRequired : .offline)
+                        return
+                    }
+                    if case MixtapeHTTPAudioTransfer.Failure.invalidSize = error,
+                       maximumBytes < MixtapeHTTPAudioTransfer.maximumFileSize {
+                        pauseForPolicy(videoId: videoId, reason: preferences.storageLimitBytes == nil ? .diskSpace : .storageLimit)
+                        return
+                    }
                     if resolutionAttempt == 0,
                        let failure = error as? MixtapeHTTPAudioTransfer.Failure,
                        case .unexpectedHTTP(let status) = failure,
@@ -458,7 +625,8 @@ final class DownloadManager: NSObject, DownloadManagerProtocol {
                     // New foreground range transfers persist their queue entry and restart
                     // after termination. Old background tasks can be retained only when
                     // their stable identity is known; never infer it from a signed URL.
-                    guard let videoId = task.taskDescription,
+                    guard !DownloadPreferences(defaults: .standard).wifiOnly,
+                          let videoId = task.taskDescription,
                           self.activeTasks.contains(where: { $0.id == videoId }),
                           restoredIDs.insert(videoId).inserted else {
                         task.cancel()
@@ -509,7 +677,7 @@ final class DownloadManager: NSObject, DownloadManagerProtocol {
             activeTasks = catalog.pendingTasks.filter {
                 !completedIDs.contains($0.id) && seenTasks.insert($0.id).inserted
             }
-            for index in activeTasks.indices where activeTasks[index].state == .completed {
+            for index in activeTasks.indices where activeTasks[index].state == .completed || activeTasks[index].state == .paused {
                 activeTasks[index].state = .pending
                 activeTasks[index].progress = 0
             }
@@ -652,6 +820,11 @@ final class DownloadManager: NSObject, DownloadManagerProtocol {
             }.value
             guard isCurrentAttempt(videoId: videoId, token: token),
                   let index = activeTasks.firstIndex(where: { $0.id == videoId }) else { return }
+            let preferences = DownloadPreferences(defaults: .standard)
+            if let limit = preferences.storageLimitBytes, totalDownloadSize > limit - min(size, limit) || size > limit {
+                pauseForPolicy(videoId: videoId, reason: .storageLimit)
+                return
+            }
             let song = activeTasks[index].song.withDuration(prepared.duration)
             activeTasks[index].progress = 1
             let ext = mimeType.hasPrefix("audio/webm") ? "opus" : "m4a"
@@ -719,7 +892,10 @@ final class DownloadManager: NSObject, DownloadManagerProtocol {
 
     /// Total size of all downloaded assets in bytes.
     var totalDownloadSize: Int64 {
-        downloads.reduce(0) { $0 + $1.fileSize }
+        downloads.reduce(0) { total, song in
+            guard FileManager.default.fileExists(atPath: Self.audioDirectory.appendingPathComponent(song.assetLocation).path) else { return total }
+            return total + max(0, song.fileSize)
+        }
     }
 
     /// Formatted total download size string.

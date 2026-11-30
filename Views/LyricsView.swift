@@ -2,6 +2,7 @@
 import FoundationModels
 #endif
 import SwiftUI
+import UniformTypeIdentifiers
 import FactoryKit
 import os
 
@@ -13,6 +14,13 @@ struct LyricsView: View {
     @State private var lyrics: Lyrics?
     @State private var isLoading = false
     @State private var lastLoadedVideoId: String?
+    @State private var timedLines: [MixtapeTimedLyricLine] = []
+    @State private var hasImportedLyrics = false
+    @State private var followLyrics = true
+    @State private var showLyricsImport = false
+    @State private var importingVideoID: String?
+    @State private var importError: String?
+    @State private var showImportError = false
 
 #if !IOS18_COMPAT
     // AI explanation state
@@ -37,6 +45,10 @@ struct LyricsView: View {
         .frame(minWidth: 280, maxWidth: 280)
         #endif
         .onChange(of: playerManager.currentTrack?.videoId) { _, newVideoId in
+            if newVideoId == nil {
+                timedLines = []; lyrics = nil; lastLoadedVideoId = nil
+                hasImportedLyrics = false; isLoading = false
+            }
             if let videoId = newVideoId, videoId != lastLoadedVideoId {
 #if !IOS18_COMPAT
                 // Reset explanation when track changes
@@ -55,6 +67,32 @@ struct LyricsView: View {
                 await self.loadLyrics(for: videoId)
             }
         }
+        .fileImporter(isPresented: $showLyricsImport, allowedContentTypes: [.data, .plainText]) { result in
+            do {
+                guard let videoID = importingVideoID else { return }
+                let url = try result.get()
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                guard size <= MixtapeTimedLyrics.maximumBytes else { throw MixtapeTimedLyrics.InvalidLyrics.tooLarge }
+                let handle = try FileHandle(forReadingFrom: url)
+                defer { try? handle.close() }
+                let data = try handle.read(upToCount: MixtapeTimedLyrics.maximumBytes + 1) ?? Data()
+                guard data.count <= MixtapeTimedLyrics.maximumBytes else { throw MixtapeTimedLyrics.InvalidLyrics.tooLarge }
+                guard let text = String(data: data, encoding: .utf8) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
+                let parsed = try MixtapeTimedLyricsStore.save(text, for: videoID)
+                if playerManager.currentTrack?.videoId == videoID {
+                    timedLines = parsed
+                    hasImportedLyrics = true
+                }
+            } catch {
+                importError = error.localizedDescription
+                showImportError = true
+            }
+        }
+        .alert("Paroles synchronisées", isPresented: $showImportError) { Button("OK") {} } message: {
+            Text(importError ?? "")
+        }
     }
 
     // MARK: - Header
@@ -65,6 +103,24 @@ struct LyricsView: View {
                 .font(.headline)
                 .foregroundStyle(.primary)
             Spacer()
+            Menu {
+                Toggle("Suivre la lecture", isOn: $followLyrics)
+                Button("Importer un fichier LRC", systemImage: "square.and.arrow.down") {
+                    importingVideoID = playerManager.currentTrack?.videoId
+                    showLyricsImport = importingVideoID != nil
+                }
+                if hasImportedLyrics {
+                    Button("Retirer les paroles importées", role: .destructive) {
+                        guard let id = playerManager.currentTrack?.videoId else { return }
+                        do {
+                            try MixtapeTimedLyricsStore.remove(for: id)
+                            timedLines = []; hasImportedLyrics = false
+                            Task { await loadLyrics(for: id) }
+                        } catch { importError = error.localizedDescription; showImportError = true }
+                    }
+                }
+            } label: { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44) }
+            .accessibilityLabel("Options des paroles")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 9)
@@ -74,12 +130,48 @@ struct LyricsView: View {
 
     @ViewBuilder
     private var contentView: some View {
-        if self.isLoading {
+        if !timedLines.isEmpty {
+            synchronizedLyricsView
+        } else if self.isLoading {
             self.loadingView
         } else if let lyrics, lyrics.isAvailable {
             self.lyricsContentView(lyrics)
         } else {
             self.noLyricsView
+        }
+    }
+
+    private var activeTimedLine: Int? {
+        MixtapeTimedLyrics.activeIndex(in: timedLines, position: playerManager.progress)
+    }
+
+    private var synchronizedLyricsView: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 20) {
+                    Text("Paroles horodatées · toucher une ligne pour écouter ce passage")
+                        .font(.caption).foregroundStyle(.secondary)
+                    ForEach(timedLines) { line in
+                        Button {
+                            Task { await playerManager.seek(to: line.time) }
+                        } label: {
+                            Text(line.text.isEmpty ? "♪" : line.text)
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(activeTimedLine == line.id ? MixtapePalette.accent : Color.secondary)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.plain).id(line.id)
+                        .accessibilityAddTraits(activeTimedLine == line.id ? .isSelected : [])
+                    }
+                }.padding(16)
+            }
+            .onChange(of: activeTimedLine, initial: true) { _, id in
+                if followLyrics, let id { withAnimation { proxy.scrollTo(id, anchor: .center) } }
+            }
+            .onChange(of: followLyrics) { _, value in
+                if value, let id = activeTimedLine { withAnimation { proxy.scrollTo(id, anchor: .center) } }
+            }
         }
     }
 
@@ -248,19 +340,25 @@ struct LyricsView: View {
     private func loadLyrics(for videoId: String) async {
         self.isLoading = true
         self.lastLoadedVideoId = videoId
+        self.lyrics = nil
+        let savedLines = MixtapeTimedLyricsStore.load(for: videoId)
+        self.timedLines = savedLines ?? []
+        self.hasImportedLyrics = savedLines != nil
+        if savedLines != nil { self.isLoading = false; return }
 
         do {
             let fetchedLyrics = try await client.getLyrics(videoId: videoId)
             // Only update if still relevant (user hasn't changed tracks)
-            if playerManager.currentTrack?.videoId == videoId {
+            if playerManager.currentTrack?.videoId == videoId, !hasImportedLyrics {
                 self.lyrics = fetchedLyrics
+                if let parsed = try? MixtapeTimedLyrics.parse(fetchedLyrics.text) { timedLines = parsed }
             }
         } catch {
             DiagnosticsLogger.api.error("Failed to load lyrics: \(error.localizedDescription)")
-            self.lyrics = .unavailable
+            if playerManager.currentTrack?.videoId == videoId { self.lyrics = .unavailable }
         }
 
-        self.isLoading = false
+        if playerManager.currentTrack?.videoId == videoId { self.isLoading = false }
     }
 
 }

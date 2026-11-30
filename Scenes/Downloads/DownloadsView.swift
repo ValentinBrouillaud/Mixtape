@@ -4,6 +4,8 @@ import SwiftUI
 struct DownloadsView: View {
     @Bindable var viewModel: DownloadsViewModel
     @State private var showDeleteAllConfirmation = false
+    @State private var showDownloadPreferences = false
+    @State private var missingPlaylist: DownloadedPlaylist?
 
     var body: some View {
         Group {
@@ -17,17 +19,16 @@ struct DownloadsView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 if !viewModel.isEmpty {
-                    Menu {
-                        Button(role: .destructive) {
-                            showDeleteAllConfirmation = true
-                        } label: {
-                            Label("Delete All Downloads", systemImage: "trash")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                    }
+                    downloadActionsMenu
                 }
             }
+        }
+        .searchable(text: $viewModel.searchQuery, prompt: "Rechercher dans les téléchargements")
+        .sheet(isPresented: $showDownloadPreferences) {
+            DownloadPreferencesSheet()
+        }
+        .sheet(item: $missingPlaylist) { playlist in
+            DownloadMissingSongsView(viewModel: viewModel, playlist: playlist)
         }
         .alert("Delete All Downloads?", isPresented: $showDeleteAllConfirmation) {
             Button("Delete All", role: .destructive) {
@@ -36,6 +37,32 @@ struct DownloadsView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This will remove all downloaded songs, playlists, and cancel any active downloads. This action cannot be undone.")
+        }
+    }
+
+    private var downloadActionsMenu: some View {
+        Menu {
+            Picker("Trier", selection: $viewModel.sortOrder) {
+                ForEach(DownloadsViewModel.SortOrder.allCases) { sort in
+                    Text(sort.title).tag(sort)
+                }
+            }
+            Toggle("Afficher tous les titres", isOn: $viewModel.showAllSongs)
+            if viewModel.hasFailedTasks {
+                Button("Relancer les échecs", systemImage: "arrow.clockwise") { viewModel.retryAllFailed() }
+            }
+            if viewModel.hasWaitingTasks {
+                Button("Réévaluer les téléchargements en attente", systemImage: "play.circle") { viewModel.resumeWaiting() }
+            }
+            Button("Réseau et stockage", systemImage: "internaldrive") { showDownloadPreferences = true }
+            Divider()
+            Button(role: .destructive) {
+                showDeleteAllConfirmation = true
+            } label: {
+                Label("Delete All Downloads", systemImage: "trash")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
         }
     }
 
@@ -66,6 +93,15 @@ struct DownloadsView: View {
     @ViewBuilder
     private var downloadsList: some View {
         List {
+            Section {
+                LabeledContent("Musique enregistrée", value: viewModel.totalSizeDisplay)
+                if viewModel.hasFailedTasks {
+                    Button("Relancer les téléchargements en échec", systemImage: "arrow.clockwise") { viewModel.retryAllFailed() }
+                }
+                if viewModel.hasWaitingTasks {
+                    Button("Reprendre si le réseau et le stockage le permettent", systemImage: "play.circle") { viewModel.resumeWaiting() }
+                }
+            }
             if viewModel.hasActiveTasks {
                 activeDownloadsSection
             }
@@ -81,6 +117,11 @@ struct DownloadsView: View {
         .listStyle(.plain)
         .mixtapeScrollAbovePlayer()
         .mixtapeScreenStyle()
+        .overlay {
+            if !viewModel.searchQuery.isEmpty && !viewModel.hasVisibleResults {
+                ContentUnavailableView.search(text: viewModel.searchQuery)
+            }
+        }
     }
 
     // MARK: - Active Downloads
@@ -121,11 +162,11 @@ struct DownloadsView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
 
-                    if task.state == .failed, let error = task.error {
+                    if (task.state == .failed || task.state == .paused), let error = task.error {
                         Text("· \(error)")
                             .font(.caption)
-                            .foregroundStyle(.red)
-                            .lineLimit(1)
+                            .foregroundStyle(task.state == .failed ? Color.red : Color.secondary)
+                            .lineLimit(2)
                     }
                 }
             }
@@ -187,8 +228,11 @@ struct DownloadsView: View {
             }
             .buttonStyle(.plain)
         case .paused:
-            Image(systemName: "pause.circle")
-                .foregroundStyle(.secondary)
+            Button { viewModel.resumeWaiting() } label: {
+                Image(systemName: "pause.circle").foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Vérifier le réseau et l’espace disponible")
         case .completed:
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(.secondary)
@@ -202,6 +246,12 @@ struct DownloadsView: View {
         Section {
             ForEach(viewModel.playlists) { playlist in
                 playlistRow(playlist)
+                if viewModel.playlistProgress(playlist).downloaded < playlist.songIds.count {
+                    Button { missingPlaylist = playlist } label: {
+                        Label("Voir les titres manquants", systemImage: "exclamationmark.arrow.circlepath")
+                            .font(.caption)
+                    }
+                }
             }
         } header: {
             Text("Playlists & Albums")
@@ -249,7 +299,7 @@ struct DownloadsView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         } else {
-                            Text("\(progress.downloaded)/\(progress.total) songs")
+                            Text("\(progress.downloaded)/\(progress.total) titres · \(viewModel.playlistSize(playlist))")
                                 .font(.caption)
                                 .foregroundStyle(MixtapePalette.accent)
                         }
@@ -286,6 +336,13 @@ struct DownloadsView: View {
                 Label("Shuffle", systemImage: "shuffle")
             }
 
+            if viewModel.playlistProgress(playlist).downloaded < playlist.songIds.count {
+                Button {
+                    missingPlaylist = playlist
+                } label: {
+                    Label("Voir les titres manquants", systemImage: "exclamationmark.arrow.circlepath")
+                }
+            }
             Divider()
 
             Button(role: .destructive) {

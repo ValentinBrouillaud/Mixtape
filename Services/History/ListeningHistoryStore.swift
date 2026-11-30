@@ -83,6 +83,12 @@ final class ListeningHistoryStore {
         save()
     }
 
+    /// Merge imported receipts without disturbing the current playback gate.
+    func restore(_ imported: [ListeningHistoryEntry]) {
+        entries = ListeningHistoryPolicy.normalized(entries + imported)
+        save()
+    }
+
     private static func entry(for song: Song, at date: Date) -> ListeningHistoryEntry {
         ListeningHistoryEntry(
             videoId: song.videoId, title: song.title, artist: song.artistsDisplay,

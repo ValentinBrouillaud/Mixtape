@@ -18,27 +18,40 @@ struct LibraryContentView: View {
     @State private var history = ListeningHistoryStore.shared
     @State private var showListeningHistory = false
     @State private var widgetNavigation = WidgetNavigationRouter.shared
+    @State private var downloads = Container.shared.downloadManager()
+    @State private var network = Container.shared.networkMonitor()
+    @State private var query = ""
+    @State private var versionSong: Song?
+    @AppStorage("mixtape.v41.library.downloadedOnly") private var downloadedOnly = false
+    @AppStorage("mixtape.v41.library.sort") private var sortRaw = MixtapePlaylistSort.recent.rawValue
 
     private let gridColumns = [GridItem(.adaptive(minimum: .adaptiveGridMinimum - 40, maximum: .adaptiveGridMaximum), spacing: 16)]
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                listeningHistorySection
+                libraryControls
+                if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    localSearchSection
+                } else {
+                    listeningHistorySection
+                    localMixesSection
+                }
                 quickPlaylistsSection
-                playlistsSection
-                albumsSection
-                artistsSection
                 downloadsSection
+                if network.isConnected && !downloadedOnly {
+                    remoteLibraryStatus
+                    playlistsSection
+                    albumsSection
+                    artistsSection
+                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 20)
         }
         .mixtapeScrollAbovePlayer()
         .mixtapeScreenStyle()
-        .loading(viewModel.loadingState) {
-            viewModel.refresh()
-        }
+        .searchable(text: $query, prompt: "Playlists, titres et artistes locaux")
     #if os(iOS)
         .inlineLargeTitle("Library") {
             Button {
@@ -75,6 +88,9 @@ struct LibraryContentView: View {
         .sheet(isPresented: $showListeningHistory) {
             NavigationStack { ListeningHistoryView() }
         }
+        .sheet(item: $versionSong) { song in
+            NavigationStack { OtherSongVersionsView(song: song) }
+        }
         .onChange(of: widgetNavigation.pendingPlaylistID, initial: true) { _, id in
             guard let id else { return }
             selectedQuickPlaylist = quickPlaylists.playlists.first { $0.id == id }
@@ -90,6 +106,130 @@ struct LibraryContentView: View {
                 }
             }
         }
+    }
+
+    private var visiblePlaylists: [MixtapeQuickPlaylist] {
+        quickPlaylists.playlists.filter { playlist in
+            MixtapeLibraryText.matches(query, fields: [playlist.name] + playlist.songs.map { $0.title + " " + $0.artistsDisplay })
+                && (!downloadedOnly || playlist.songs.contains { downloads.isDownloaded(videoId: $0.videoId) })
+        }.sorted { left, right in
+            if (left.isPinned == true) != (right.isPinned == true) { return left.isPinned == true }
+            switch MixtapePlaylistSort(rawValue: sortRaw) ?? .recent {
+            case .recent: return left.createdAt > right.createdAt
+            case .title: return left.name.localizedStandardCompare(right.name) == .orderedAscending
+            case .count: return left.songs.count > right.songs.count
+            }
+        }
+    }
+
+    private var localSongs: [Song] {
+        var seen = Set<String>()
+        return (downloads.downloads.map(\.song) + quickPlaylists.playlists.flatMap(\.songs))
+            .filter { seen.insert($0.videoId).inserted }
+    }
+
+    private var libraryControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Button { downloadedOnly.toggle() } label: {
+                    Label("Téléchargés", systemImage: downloadedOnly ? "checkmark.circle.fill" : "arrow.down.circle")
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 12).padding(.vertical, 9)
+                        .background(downloadedOnly ? MixtapePalette.accent.opacity(0.14) : Color.secondary.opacity(0.10), in: Capsule())
+                }.buttonStyle(.plain)
+                Spacer()
+                Menu {
+                    Picker("Trier les playlists", selection: $sortRaw) {
+                        ForEach(MixtapePlaylistSort.allCases) { order in Text(order.label).tag(order.rawValue) }
+                    }
+                } label: { Label("Trier", systemImage: "arrow.up.arrow.down") }
+            }
+            if !network.isConnected {
+                Label("Hors ligne · les titres téléchargés restent disponibles", systemImage: "wifi.slash")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var remoteLibraryStatus: some View {
+        switch viewModel.loadingState {
+        case .idle, .loading:
+            HStack { ProgressView(); Text("Actualisation de YouTube Music…").font(.caption).foregroundStyle(.secondary) }
+        case .error:
+            HStack {
+                Text("Bibliothèque en ligne indisponible. Vos playlists locales restent accessibles.").font(.caption).foregroundStyle(.secondary)
+                Button("Réessayer") { viewModel.refresh() }
+            }
+        default: EmptyView()
+        }
+    }
+
+    private var localSearchSection: some View {
+        let songs = localSongs.filter {
+            MixtapeLibraryText.matches(query, fields: [$0.title, $0.artistsDisplay])
+                && (!(downloadedOnly || !network.isConnected) || downloads.isDownloaded(videoId: $0.videoId))
+        }
+        return LazyVStack(alignment: .leading, spacing: 12) {
+            Text("Titres dans votre bibliothèque").font(.title3.weight(.bold))
+            if songs.isEmpty {
+                Text("Aucun titre local correspondant.").font(.subheadline).foregroundStyle(.secondary)
+            }
+            ForEach(songs, id: \.videoId) { song in localSongRow(song) }
+        }
+    }
+
+    private func localSongRow(_ song: Song) -> some View {
+        HStack(spacing: 12) {
+            Button { Task { await viewModel.playerManager.play(song: song) } } label: {
+                localSongLabel(song)
+            }.buttonStyle(.plain)
+            Menu {
+                QueueContextMenuItems(song: song)
+                MixtapeQuickAddMenu(song: song)
+                ChooseSongVersionMenuItem(song: song) { versionSong = song }
+            } label: { Image(systemName: "ellipsis").frame(width: 30, height: 44) }
+        }
+    }
+
+    private func localSongLabel(_ song: Song) -> some View {
+        HStack(spacing: 12) {
+            RemoteImage(url: song.thumbnailURL) { Rectangle().fill(.quaternary) }
+                .aspectRatio(contentMode: .fill).frame(width: 44, height: 44).clipped()
+            VStack(alignment: .leading, spacing: 3) {
+                Text(song.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                Text(song.artistsDisplay).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if downloads.isDownloaded(videoId: song.videoId) {
+                Image(systemName: "arrow.down.circle.fill").foregroundStyle(MixtapePalette.accent)
+            }
+        }.contentShape(Rectangle())
+    }
+
+    private var localMixesSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Vos mixtapes").font(.title3.weight(.bold))
+            HStack(spacing: 10) {
+                mixButton("À redécouvrir", icon: "arrow.clockwise", kind: .rediscovery)
+                mixButton("Mes artistes", icon: "person.2", kind: .artists)
+            }
+            Text("Des sélections locales, créées à partir de votre bibliothèque et des 100 dernières écoutes.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func mixButton(_ title: String, icon: String, kind: MixtapeLocalMix.Kind) -> some View {
+        Button {
+            let songs = MixtapeLocalMix.songs(kind: kind, downloadedOnly: downloadedOnly || !network.isConnected)
+            let id = quickPlaylists.create(name: title, songs: songs)
+            selectedQuickPlaylist = quickPlaylists.playlists.first { $0.id == id }
+        } label: {
+            Label(title, systemImage: icon).font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity).padding(.vertical, 14).mixtapeCard()
+        }
+        .buttonStyle(.plain)
+        .disabled(MixtapeLocalMix.songs(kind: kind, downloadedOnly: downloadedOnly || !network.isConnected).isEmpty)
     }
 
     private var listeningHistorySection: some View {
@@ -139,7 +279,7 @@ struct LibraryContentView: View {
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 10)
             } else {
-                ForEach(quickPlaylists.playlists) { playlist in
+                ForEach(visiblePlaylists) { playlist in
                     Button {
                         selectedQuickPlaylist = playlist
                     } label: {
@@ -149,6 +289,9 @@ struct LibraryContentView: View {
                                 Text(playlist.name)
                                     .font(.headline)
                                     .lineLimit(1)
+                                if playlist.isPinned == true {
+                                    Label("Épinglée", systemImage: "pin.fill").font(.caption2).foregroundStyle(MixtapePalette.accent)
+                                }
                                 Text("\(playlist.songs.count) titre(s) · téléchargés et streaming")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
@@ -164,6 +307,9 @@ struct LibraryContentView: View {
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
+                        Button { quickPlaylists.togglePin(id: playlist.id) } label: {
+                            Label(playlist.isPinned == true ? "Désépingler" : "Épingler", systemImage: playlist.isPinned == true ? "pin.slash" : "pin")
+                        }
                         Button(role: .destructive) {
                             quickPlaylists.delete(id: playlist.id)
                         } label: {
@@ -257,7 +403,7 @@ struct LibraryContentView: View {
             emptyStateView(icon: "music.note.list", title: "No playlists yet", message: "Create playlists on \(ytmDisplayName) to see them here.")
         } else {
             LazyVGrid(columns: gridColumns, spacing: 16) {
-                ForEach(viewModel.playlists) { playlist in
+                ForEach(viewModel.playlists.filter { MixtapeLibraryText.matches(query, fields: [$0.title, $0.author ?? ""]) }) { playlist in
                     Button {
                         viewModel.didSelectPlaylist(playlist)
                     } label: {
@@ -279,7 +425,7 @@ struct LibraryContentView: View {
             emptyStateView(icon: "square.stack", title: "No albums yet", message: "Save albums on \(ytmDisplayName) to see them here.")
         } else {
             LazyVGrid(columns: gridColumns, spacing: 16) {
-                ForEach(viewModel.albums) { album in
+                ForEach(viewModel.albums.filter { MixtapeLibraryText.matches(query, fields: [$0.title, $0.artistsDisplay]) }) { album in
                     Button {
                         let playlist = Playlist(
                             id: album.id,
@@ -309,7 +455,7 @@ struct LibraryContentView: View {
             emptyStateView(icon: "person.2", title: "No artists yet", message: "Subscribe to artists on \(ytmDisplayName) to see them here.")
         } else {
             LazyVGrid(columns: gridColumns, spacing: 16) {
-                ForEach(viewModel.artists) { artist in
+                ForEach(viewModel.artists.filter { MixtapeLibraryText.matches(query, fields: [$0.name]) }) { artist in
                     Button {
                         viewModel.didSelectArtist(artist)
                     } label: {
@@ -359,6 +505,8 @@ struct MixtapeQuickPlaylist: Identifiable, Codable, Hashable, Sendable {
     var name: String
     var songs: [Song]
     var createdAt: Date
+    /// Optional for backwards-compatible decoding of v40 playlists.
+    var isPinned: Bool? = nil
 }
 
 @MainActor
@@ -447,6 +595,36 @@ final class MixtapeQuickPlaylists {
         playlists.removeAll { $0.id == id }
         save()
     }
+
+    func togglePin(id: UUID) {
+        guard let index = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[index].isPinned = !(playlists[index].isPinned == true)
+        save()
+    }
+
+    /// One publication/write after the backup importer has validated the file.
+    func replaceAll(_ restored: [MixtapeQuickPlaylist]) {
+        var seenPlaylists = Set<UUID>()
+        playlists = restored.filter { seenPlaylists.insert($0.id).inserted }.map { playlist in
+            var value = playlist
+            value.name = value.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if value.name.isEmpty { value.name = "Playlist" }
+            var seenSongs = Set<String>()
+            value.songs = value.songs.filter {
+                !$0.videoId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && seenSongs.insert($0.videoId).inserted
+            }
+            return value
+        }
+        save()
+    }
+
+    func replace(videoId: String, with replacement: Song, in playlistID: UUID) {
+        guard let index = playlists.firstIndex(where: { $0.id == playlistID }) else { return }
+        var seen = Set<String>()
+        playlists[index].songs = playlists[index].songs.map { $0.videoId == videoId ? replacement : $0 }
+            .filter { seen.insert($0.videoId).inserted }
+        save()
+    }
 }
 
 /// This menu works with downloaded AND streaming songs, without downloading
@@ -482,174 +660,224 @@ struct MixtapeQuickPlaylistDetailView: View {
     @State private var store = MixtapeQuickPlaylists.shared
     @State private var showRename = false
     @State private var newName = ""
-    // Native List edit mode supplies reliable drag handles on iOS 18.
     @State private var editMode: EditMode = .inactive
+    @State private var query = ""
+    @State private var versionSong: Song?
+    @State private var downloadedOnly = false
+    @State private var sort: MixtapeSongSort = .recent
+    @State private var network = Container.shared.networkMonitor()
+    @State private var downloads = Container.shared.downloadManager()
 
-    private var playlist: MixtapeQuickPlaylist? {
-        store.playlists.first { $0.id == playlistID }
+    private var playlist: MixtapeQuickPlaylist? { store.playlists.first { $0.id == playlistID } }
+
+    private var visibleSongs: [Song] {
+        let songs = (playlist?.songs ?? []).filter {
+            MixtapeLibraryText.matches(query, fields: [$0.title, $0.artistsDisplay])
+                && (!downloadedOnly || downloads.isDownloaded(videoId: $0.videoId))
+        }
+        switch sort {
+        case .recent: return songs
+        case .title: return songs.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case .artist: return songs.sorted {
+            let result = $0.artistsDisplay.localizedStandardCompare($1.artistsDisplay)
+            return result == .orderedSame ? $0.title.localizedStandardCompare($1.title) == .orderedAscending : result == .orderedAscending
+        }
+        }
     }
 
+    private var playableSongs: [Song] {
+        let songs = visibleSongs
+        let downloadedIDs: Set<String> = downloadedOnly || !network.isConnected
+            ? Set(songs.filter { downloads.isDownloaded(videoId: $0.videoId) }.map(\.videoId)) : []
+        let playable = Set(MixtapeLibraryPlaybackPolicy.playableIDs(songs.map(\.videoId), downloadedIDs: downloadedIDs,
+            downloadedOnly: downloadedOnly, networkAvailable: network.isConnected))
+        return songs.filter { playable.contains($0.videoId) }
+    }
+
+    private var canReorder: Bool { query.isEmpty && !downloadedOnly && sort == .recent }
+
     var body: some View {
+        playlistList
+            .listStyle(.plain)
+            .mixtapeScrollAbovePlayer()
+            .mixtapeScreenStyle()
+            .searchable(text: $query, prompt: "Titre ou artiste dans la playlist")
+            .navigationTitle(playlist?.name ?? "Playlist")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { playlistToolbar }
+            .environment(\.editMode, $editMode)
+            .onChange(of: canReorder) { _, allowed in if !allowed { editMode = .inactive } }
+            .sheet(item: $versionSong) { source in
+                NavigationStack {
+                    OtherSongVersionsView(song: source) { replacement in
+                        store.replace(videoId: source.videoId, with: replacement, in: playlistID)
+                    }
+                }
+            }
+            .alert("Renommer la playlist", isPresented: $showRename) {
+                TextField("Nom", text: $newName)
+                Button("Enregistrer") { store.rename(id: playlistID, to: newName) }
+                Button("Annuler", role: .cancel) {}
+            }
+    }
+
+    private var playlistList: some View {
         List {
             if let playlist {
                 Section {
-                    VStack(spacing: 12) {
-                        MixtapeQuickPlaylistArt(playlist: playlist, size: 156)
-                            .shadow(color: .black.opacity(0.14), radius: 16, y: 8)
-                        Text(playlist.name)
-                            .font(.title2.weight(.bold))
-                            .multilineTextAlignment(.center)
-                        Text("\(playlist.songs.count) titre(s) · playlist Mixtape")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-
-                        HStack(spacing: 14) {
-                            Button {
-                                guard !playlist.songs.isEmpty else { return }
-                                Task {
-                                    await Container.shared.playerManager().playQueue(playlist.songs, startingAt: 0)
-                                }
-                            } label: {
-                                Label("Lire", systemImage: "play.fill")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(playlist.songs.isEmpty)
-
-                            Button {
-                                guard !playlist.songs.isEmpty else { return }
-                                Task {
-                                    await Container.shared.playerManager().playQueue(playlist.songs.shuffled(), startingAt: 0)
-                                }
-                            } label: {
-                                Label("Aléatoire", systemImage: "shuffle")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.bordered)
-                            .disabled(playlist.songs.isEmpty)
-                        }
-                        .padding(.top, 8)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 18)
-                    .listRowBackground(Color.clear)
+                    playlistHeader(playlist)
+                        .frame(maxWidth: .infinity).padding(.vertical, 18)
+                        .listRowBackground(Color.clear)
                 }
-
+                playlistFilters
                 if playlist.songs.isEmpty {
-                    Section {
-                        Text("Aucun titre. Dans Rechercher, maintiens un titre puis sélectionne Ajouter à une playlist.")
-                            .foregroundStyle(.secondary)
-                    }
+                    Text("Aucun titre. Dans Rechercher, maintenez un titre puis choisissez Ajouter à une playlist.")
+                        .foregroundStyle(.secondary)
                 } else {
-                    Section {
-                        ForEach(Array(playlist.songs.enumerated()), id: \.element.videoId) { index, song in
-                            HStack(spacing: 12) {
-                                Button {
-                                    Task {
-                                        await Container.shared.playerManager().playQueue(playlist.songs, startingAt: index)
-                                    }
-                                } label: {
-                                    RemoteImage(url: song.thumbnailURL) {
-                                        RoundedRectangle(cornerRadius: 7)
-                                            .fill(.quaternary)
-                                            .overlay { Image(systemName: "music.note") }
-                                    }
-                                    .aspectRatio(contentMode: .fill)
-                                    .frame(width: 52, height: 52)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                                }
-                                .buttonStyle(.plain)
-
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Button {
-                                        Task {
-                                            await Container.shared.playerManager().playQueue(playlist.songs, startingAt: index)
-                                        }
-                                    } label: {
-                                        Text(song.title)
-                                            .font(.subheadline.weight(.medium))
-                                            .lineLimit(2)
-                                            .multilineTextAlignment(.leading)
-                                    }
-                                    .buttonStyle(.plain)
-                                    ArtistLinksView(artists: song.artists, onNavigate: { dismiss() })
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-
-                                if Container.shared.downloadManager().localFileURL(for: song.videoId) != nil {
-                                    Image(systemName: "arrow.down.circle.fill")
-                                        .foregroundStyle(.green)
-                                        .accessibilityLabel("Téléchargé")
-                                } else {
-                                    Image(systemName: "wifi")
-                                        .foregroundStyle(.secondary)
-                                        .accessibilityLabel("Streaming")
-                                }
-                                Menu {
-                                    QueueContextMenuItems(song: song)
-                                    ArtistContextMenuItems(artists: song.artists, onNavigate: { dismiss() })
-                                    DownloadContextMenuItems(song: song)
-                                    Button(role: .destructive) {
-                                        store.remove(videoId: song.videoId, from: playlistID)
-                                    } label: {
-                                        Label("Retirer de la playlist", systemImage: "minus.circle")
-                                    }
-                                } label: {
-                                    Image(systemName: "ellipsis.circle")
-                                }
-                                .accessibilityLabel("Options pour \(song.title)")
-                                // The system supplies a working drag handle when
-                                // Réorganiser is active; avoid a fake static grip.
-                            }
-                            .padding(.vertical, 5)
-                            .contentShape(Rectangle())
-                        }
-                        .onMove { source, destination in
-                            store.move(from: source, to: destination, in: playlistID)
-                        }
-                    } header: {
-                        Text("\(playlist.songs.count) titres")
-                    } footer: {
-                        if playlist.songs.count > 1 {
-                            Text("Touchez Réorganiser, puis maintenez la poignée d'un titre pour le déplacer. L'ordre est enregistré automatiquement.")
-                        }
-                    }
+                    songSection(playlist)
                 }
+            } else {
+                Text("Cette playlist n’est plus disponible.").foregroundStyle(.secondary)
             }
         }
-        .listStyle(.plain)
-        .mixtapeScrollAbovePlayer()
-        .mixtapeScreenStyle()
-        .navigationTitle(playlist?.name ?? "Playlist")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button("Fermer") { dismiss() }
-            }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button(editMode == .active ? "Terminer" : "Réorganiser") {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        editMode = editMode == .active ? .inactive : .active
-                    }
-                }
-                .disabled((playlist?.songs.count ?? 0) < 2)
+    }
+
+    private func playlistHeader(_ playlist: MixtapeQuickPlaylist) -> some View {
+        VStack(spacing: 12) {
+            MixtapeQuickPlaylistArt(playlist: playlist, size: 156)
+                .shadow(color: .black.opacity(0.14), radius: 16, y: 8)
+            Text(playlist.name).font(.title2.weight(.bold)).multilineTextAlignment(.center)
+            Text("\(playlist.songs.count) titres · playlist Mixtape").font(.subheadline).foregroundStyle(.secondary)
+            HStack(spacing: 14) {
                 Button {
-                    newName = playlist?.name ?? ""
-                    showRename = true
+                    let songs = playableSongs
+                    guard !songs.isEmpty else { return }
+                    Task { await Container.shared.playerManager().playQueue(songs) }
                 } label: {
-                    Image(systemName: "pencil")
-                }
+                    Label("Lire", systemImage: "play.fill").frame(maxWidth: .infinity)
+                }.buttonStyle(.borderedProminent)
+                Button {
+                    let songs = playableSongs.shuffled()
+                    guard !songs.isEmpty else { return }
+                    Task { await Container.shared.playerManager().playQueue(songs) }
+                } label: {
+                    Label("Aléatoire", systemImage: "shuffle").frame(maxWidth: .infinity)
+                }.buttonStyle(.bordered)
+            }
+            .disabled(playableSongs.isEmpty).padding(.top, 8)
+        }
+    }
+
+    private var playlistFilters: some View {
+        Section {
+            Toggle("Téléchargés uniquement", isOn: $downloadedOnly)
+            Picker("Trier les titres", selection: $sort) {
+                ForEach(MixtapeSongSort.allCases) { value in Text(value.label).tag(value) }
+            }
+        } footer: {
+            if !network.isConnected {
+                Text("Hors ligne : seuls les fichiers téléchargés peuvent être lus. Les autres titres restent dans la playlist.")
+            } else if !canReorder {
+                Text("Pour réorganiser, rétablissez l’ordre d’ajout et effacez les filtres.")
             }
         }
-        .environment(\.editMode, $editMode)
-        .alert("Renommer la playlist", isPresented: $showRename) {
-            TextField("Nom", text: $newName)
-            Button("Enregistrer") { store.rename(id: playlistID, to: newName) }
-            Button("Annuler", role: .cancel) {}
+    }
+
+    private func songSection(_ playlist: MixtapeQuickPlaylist) -> some View {
+        Section {
+            ForEach(visibleSongs, id: \.videoId) { song in
+                songRow(song)
+                    .moveDisabled(!canReorder)
+                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                        Button {
+                            Container.shared.playerManager().insertNextInQueue([song])
+                        } label: { Label("Lire ensuite", systemImage: "text.insert") }
+                            .tint(MixtapePalette.accent)
+                    }
+            }
+            .onMove { source, destination in
+                guard canReorder else { return }
+                store.move(from: source, to: destination, in: playlistID)
+            }
+            if visibleSongs.isEmpty { Text("Aucun titre avec ces filtres.").foregroundStyle(.secondary) }
+        } header: {
+            let count = playlist.songs.filter { downloads.isDownloaded(videoId: $0.videoId) }.count
+            Text("\(visibleSongs.count) titres · \(count) disponibles hors ligne")
+        } footer: {
+            if playlist.songs.count > 1 && canReorder {
+                Text("Touchez Réorganiser, puis maintenez la poignée d’un titre. L’ordre est enregistré automatiquement.")
+            }
         }
+    }
+
+    private func songRow(_ song: Song) -> some View {
+        HStack(spacing: 12) {
+            Button { play(song) } label: {
+                RemoteImage(url: song.thumbnailURL) {
+                    RoundedRectangle(cornerRadius: 7).fill(.quaternary).overlay { Image(systemName: "music.note") }
+                }
+                .aspectRatio(contentMode: .fill).frame(width: 52, height: 52)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+            .buttonStyle(.plain)
+            .disabled(!network.isConnected && !downloads.isDownloaded(videoId: song.videoId))
+            songMetadata(song)
+            if downloads.isDownloaded(videoId: song.videoId) {
+                Image(systemName: "arrow.down.circle.fill").foregroundStyle(MixtapePalette.accent).accessibilityLabel("Téléchargé")
+            } else {
+                Image(systemName: network.isConnected ? "wifi" : "wifi.slash")
+                    .foregroundStyle(.secondary).accessibilityLabel(network.isConnected ? "Streaming" : "Indisponible hors ligne")
+            }
+            songMenu(song)
+        }
+        .padding(.vertical, 5).contentShape(Rectangle())
+    }
+
+    private func songMetadata(_ song: Song) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { play(song) } label: {
+                Text(song.title).font(.subheadline.weight(.medium)).lineLimit(2).multilineTextAlignment(.leading)
+            }
+            .buttonStyle(.plain)
+            .disabled(!network.isConnected && !downloads.isDownloaded(videoId: song.videoId))
+            ArtistLinksView(artists: song.artists, onNavigate: { dismiss() })
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func songMenu(_ song: Song) -> some View {
+        Menu {
+            QueueContextMenuItems(song: song)
+            ChooseSongVersionMenuItem(song: song) { versionSong = song }
+            ArtistContextMenuItems(artists: song.artists, onNavigate: { dismiss() })
+            DownloadContextMenuItems(song: song)
+            Button(role: .destructive) { store.remove(videoId: song.videoId, from: playlistID) } label: {
+                Label("Retirer de la playlist", systemImage: "minus.circle")
+            }
+        } label: { Image(systemName: "ellipsis.circle") }
+        .accessibilityLabel("Options pour \(song.title)")
+    }
+
+    @ToolbarContentBuilder
+    private var playlistToolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) { Button("Fermer") { dismiss() } }
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button(editMode == .active ? "Terminer" : "Réorganiser") {
+                withAnimation(.easeInOut(duration: 0.18)) { editMode = editMode == .active ? .inactive : .active }
+            }
+            .disabled((playlist?.songs.count ?? 0) < 2 || !canReorder)
+            Button { store.togglePin(id: playlistID) } label: {
+                Image(systemName: playlist?.isPinned == true ? "pin.slash" : "pin")
+            }.accessibilityLabel(playlist?.isPinned == true ? "Désépingler" : "Épingler")
+            Button { newName = playlist?.name ?? ""; showRename = true } label: { Image(systemName: "pencil") }
+        }
+    }
+
+    private func play(_ song: Song) {
+        let songs = playableSongs
+        guard let index = songs.firstIndex(where: { $0.videoId == song.videoId }) else { return }
+        Task { await Container.shared.playerManager().playQueue(songs, startingAt: index) }
     }
 }
 

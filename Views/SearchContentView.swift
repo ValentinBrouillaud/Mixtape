@@ -12,6 +12,7 @@ struct SearchContentView: View {
     @Binding var focusTrigger: Bool
 
     @FocusState private var isSearchFocused: Bool
+    @State private var versionSong: Song?
 
     // MARK: - Layout Constants
 
@@ -90,6 +91,9 @@ struct SearchContentView: View {
         }
         .onAppear {
             self.isSearchFocused = true
+        }
+        .sheet(item: $versionSong) { song in
+            NavigationStack { OtherSongVersionsView(song: song) }
         }
     }
 
@@ -315,6 +319,7 @@ struct SearchContentView: View {
 
         Divider()
         DownloadContextMenuItems(song: song)
+        ChooseSongVersionMenuItem(song: song) { versionSong = song }
         QueueContextMenuItems(song: song)
         MixtapeQuickAddMenu(song: song)
         ArtistContextMenuItems(artists: song.artists)

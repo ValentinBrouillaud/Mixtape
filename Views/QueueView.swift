@@ -5,6 +5,8 @@ import SwiftUI
 /// so duplicate songs can be reordered or removed independently.
 struct QueueView: View {
     @Injected(\.playerManager) private var playerManager
+    @State private var showSavePlaylist = false
+    @State private var playlistName = ""
     #if os(iOS)
     @State private var editMode: EditMode = .inactive
     #endif
@@ -12,6 +14,16 @@ struct QueueView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            if playerManager.canUndoQueueMutation {
+                HStack {
+                    Text("File modifiée").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Annuler") { playerManager.undoQueueMutation() }
+                        .font(.subheadline.weight(.semibold))
+                }
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                .accessibilityElement(children: .contain)
+            }
             if playerManager.queueEntries.isEmpty {
                 emptyState
             } else {
@@ -22,13 +34,30 @@ struct QueueView: View {
         .frame(minWidth: 280, maxWidth: 280)
         #endif
         .accessibilityIdentifier(AccessibilityID.Queue.container)
+        .alert("Enregistrer la file", isPresented: $showSavePlaylist) {
+            TextField("Nom de la playlist", text: $playlistName)
+            Button("Enregistrer") {
+                let songs = (playerManager.currentQueueEntry.map { [$0.track] } ?? []) + playerManager.upcomingQueueEntries.map(\.track)
+                _ = MixtapeQuickPlaylists.shared.create(name: playlistName, songs: songs)
+            }
+            .disabled(playlistName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("Annuler", role: .cancel) {}
+        } message: {
+            Text("Le morceau en cours et les titres suivants seront conservés dans une playlist Mixtape.")
+        }
     }
 
     private var header: some View {
         HStack(spacing: 12) {
             Text("Queue").font(.headline)
             Spacer()
-            if !playerManager.upcomingQueueEntries.isEmpty {
+            Menu {
+                Button {
+                    playlistName = "Ma file de lecture"
+                    showSavePlaylist = true
+                } label: { Label("Enregistrer comme playlist", systemImage: "text.badge.plus") }
+                    .disabled(playerManager.currentQueueEntry == nil && playerManager.upcomingQueueEntries.isEmpty)
+                if !playerManager.upcomingQueueEntries.isEmpty {
                 #if os(iOS)
                 Button(editMode == .active ? "Done" : "Reorder") {
                     withAnimation { editMode = editMode == .active ? .inactive : .active }
@@ -41,7 +70,11 @@ struct QueueView: View {
                     .foregroundStyle(.red)
                     .accessibilityLabel("Clear upcoming songs")
                     .accessibilityIdentifier(AccessibilityID.Queue.clearButton)
+                }
+            } label: {
+                Image(systemName: "ellipsis").frame(width: 44, height: 44)
             }
+            .accessibilityLabel("Options de la file")
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 16)
@@ -81,14 +114,18 @@ struct QueueView: View {
                             Label("Remove", systemImage: "minus.circle")
                         }
                     }
+                    .swipeActions(edge: .leading) {
+                        Button { playerManager.moveQueueEntryToNext(id: entry.id) } label: {
+                            Label("Play next", systemImage: "text.insert")
+                        }.tint(MixtapePalette.accent)
+                    }
                 }
                 .onMove { offsets, destination in
                     playerManager.moveUpcomingQueue(from: offsets, to: destination)
                 }
                 .onDelete { offsets in
-                    for offset in offsets where upcoming.indices.contains(offset) {
-                        playerManager.removeQueueEntry(id: upcoming[offset].id)
-                    }
+                    let ids = Set(offsets.filter { upcoming.indices.contains($0) }.map { upcoming[$0].id })
+                    playerManager.removeQueueEntries(ids: ids)
                 }
                 if upcoming.isEmpty {
                     Text("Nothing queued next")
