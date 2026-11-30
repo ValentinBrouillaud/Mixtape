@@ -21,6 +21,12 @@ let package = Package(
                 "Services/History/HistoryThumbnail.swift",
                 "Services/Download/DownloadedAudioProcessor.swift",
                 "Models/PlaybackQueue.swift",
+                "Models/MixtapeBackupArchive.swift",
+                "Models/MixtapeTimedLyrics.swift",
+                "Models/PlaybackComfortPolicy.swift",
+                "Models/MixtapeLibraryPolicy.swift",
+                "Services/Download/DownloadAdmissionPolicy.swift",
+                "Services/Download/DownloadPreferences.swift",
             ]
         ),
         .testTarget(

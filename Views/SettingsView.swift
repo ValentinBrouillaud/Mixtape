@@ -36,6 +36,15 @@ struct SettingsView: View {
                     Text("Appearance", tableName: "MixtapeTheme")
                 }
                 // MARK: - General Section
+                Section("Bibliothèque et sauvegarde") {
+                    NavigationLink {
+                        MixtapeBackupSettingsView()
+                    } label: {
+                        Label("Sauvegarde et restauration", systemImage: "externaldrive")
+                    }
+                }
+                DownloadPreferencesSection()
+                MixtapePlaybackSettingsSection()
                 
                 Section {
                     // Account status

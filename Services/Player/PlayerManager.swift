@@ -42,6 +42,15 @@ final class PlayerManager: NSObject, PlayerManagerProtocol {
     /// Total duration of current track in seconds.
     private(set) var duration: TimeInterval = 0
 
+    /// Session-only: a stopped app never restores an old timer and stops a new listen.
+    private(set) var sleepTimerPlan: MixtapeSleepTimerPlan?
+    @ObservationIgnored private var comfortTask: Task<Void, Never>?
+    private var comfortGain: Double = 1
+    private var lastPlaybackSampleAt = Date()
+    private var sleepTimerPausePending = false
+    private var sleepTimerGeneration = UUID()
+    private var sleepTimerStoppedAtTrackEnd = false
+
     /// Current volume (0.0 - 1.0).
     private(set) var volume: Double = 1.0
 
@@ -72,6 +81,9 @@ final class PlayerManager: NSObject, PlayerManagerProtocol {
     }
     private var queueSessionID = UUID()
     private var activeQueueOccurrenceID: UUID?
+    private var queueUndo: MixtapeQueueUndo<Song>?
+    private var queueUndoSourcePlaylist: Playlist?
+    var canUndoQueueMutation: Bool { queueUndo?.canRestore(playbackQueue) == true }
     private static let queueStateKey = "mixtape.playbackQueue.v40"
 
     /// Source playlist for the current queue (if playing from a playlist).
@@ -315,7 +327,7 @@ final class PlayerManager: NSObject, PlayerManagerProtocol {
         setupPlayerCallbacks()
 
         // Apply current volume to new player
-        newPlayer.setVolume(Float(volume))
+        applyComfortVolume()
 
         // Update the setting
         AppDefaults.shared.audioPlayer = playerType
@@ -399,7 +411,8 @@ final class PlayerManager: NSObject, PlayerManagerProtocol {
         }
 
         // Set initial volume on player
-        player.setVolume(Float(volume))
+        updateComfortEnvelope()
+        applyComfortVolume()
     }
 
     /// Handles state changes from the audio player.
@@ -423,6 +436,7 @@ final class PlayerManager: NSObject, PlayerManagerProtocol {
             break
         }
         state = playerState
+        ensureComfortTask()
     }
 
     /// Handles when the current track ends.
@@ -434,6 +448,11 @@ final class PlayerManager: NSObject, PlayerManagerProtocol {
     }
 
     private func performHandleTrackEnded() async {
+        if sleepTimerPausePending { return }
+        if sleepTimerPlan?.shouldPause(at: Date(), trackEnded: true) == true {
+            await finishSleepTimer(atTrackEnd: true)
+            return
+        }
         self.logger.info("Track ended, advancing to next - queue size: \(self.queue.count), currentIndex: \(self.currentIndex), repeatMode: \(self.repeatMode.rawValue)")
 
         // Check repeat mode
@@ -587,6 +606,9 @@ final class PlayerManager: NSObject, PlayerManagerProtocol {
     /// Keep direct plays and queue navigation aligned by occurrence, then start
     /// history before the first real playback callback (offline included).
     private func prepareTrackSession(_ song: Song) {
+        sleepTimerStoppedAtTrackEnd = false
+        if sleepTimerPlan?.shouldPause(at: Date()) == true { cancelSleepTimer() }
+        if softTransitionsEnabled { comfortGain = 0; applyComfortVolume() }
         if playbackQueue.current?.track.videoId == song.videoId {
             playbackQueue.updateCurrent(song)
         } else {
@@ -830,6 +852,10 @@ final class PlayerManager: NSObject, PlayerManagerProtocol {
         let previousProgress = self.progress
         self.progress = progress
         self.duration = duration
+        self.lastPlaybackSampleAt = Date()
+        updateComfortEnvelope()
+        ensureComfortTask()
+        if duration > 0, duration - progress <= 25 { prepareNextQueueTrack() }
 
         // Hide Web UI only after media has actually started.
         // The user may reopen it without an automatic re-hide.
@@ -1071,6 +1097,11 @@ final class PlayerManager: NSObject, PlayerManagerProtocol {
     /// Resumes playback.
     func resume() async {
         self.logger.debug("Resuming playback")
+        if sleepTimerPlan?.shouldPause(at: Date()) == true { cancelSleepTimer() }
+        if sleepTimerStoppedAtTrackEnd {
+            sleepTimerStoppedAtTrackEnd = false
+            await seek(to: 0)
+        }
         self.isPaused = false
         if state == .idle, let currentTrack {
             // A restored queue has metadata but no loaded AVPlayer session.
@@ -1184,7 +1215,7 @@ final class PlayerManager: NSObject, PlayerManagerProtocol {
         // Persist volume to UserDefaults (including mute state of 0)
         UserDefaults.standard.set(clampedValue, forKey: Self.volumeKey)
 
-        audioPlayer?.setVolume(Float(clampedValue))
+        applyComfortVolume()
     }
 
     /// Toggles mute state. Remembers previous volume for unmuting.
@@ -1239,6 +1270,10 @@ final class PlayerManager: NSObject, PlayerManagerProtocol {
     /// Stops playback and clears state.
     func stop() async {
         self.logger.debug("Stopping playback")
+        cancelSleepTimer()
+        comfortTask?.cancel()
+        comfortTask = nil
+        (audioPlayer as? YTMusicNativePlayer)?.cancelPreparedStream()
         nativeAudioWatchdogTask?.cancel()
         nativeAudioWatchdogTask = nil
         nativeAudioWatchdogToken = UUID()
@@ -1339,11 +1374,17 @@ final class PlayerManager: NSObject, PlayerManagerProtocol {
 
     /// Clear upcoming music without interrupting the current occurrence.
     func clearQueue() {
+        guard !playbackQueue.upcoming.isEmpty else { return }
+        let previous = playbackQueue
+        let previousPlaylist = sourcePlaylist
         queueSessionID = UUID()
         if let currentTrack { playbackQueue.updateCurrent(currentTrack) }
         playbackQueue.clearUpcoming()
         sourcePlaylist = nil
         saveQueueState()
+        queueUndo = MixtapeQueueUndo(previous: previous, after: playbackQueue)
+        queueUndoSourcePlaylist = previousPlaylist
+        prepareNextQueueTrack()
     }
 
     func playFromQueue(at index: Int) async {
@@ -1375,8 +1416,27 @@ final class PlayerManager: NSObject, PlayerManagerProtocol {
     }
 
     func removeQueueEntry(id: UUID) {
-        playbackQueue.remove(ids: [id])
+        removeQueueEntries(ids: [id])
+    }
+
+    func removeQueueEntries(ids: Set<UUID>) {
+        let previous = playbackQueue
+        playbackQueue.remove(ids: ids)
+        guard previous.entries.count != playbackQueue.entries.count else { return }
         saveQueueState()
+        queueUndo = MixtapeQueueUndo(previous: previous, after: playbackQueue)
+        queueUndoSourcePlaylist = sourcePlaylist
+        prepareNextQueueTrack()
+    }
+
+    func undoQueueMutation() {
+        guard let restored = queueUndo?.restore(playbackQueue) else { return }
+        playbackQueue = restored
+        sourcePlaylist = queueUndoSourcePlaylist
+        queueUndo = nil
+        queueUndoSourcePlaylist = nil
+        saveQueueState()
+        prepareNextQueueTrack()
     }
 
     func moveQueueEntryToNext(id: UUID) {
@@ -1619,6 +1679,7 @@ final class PlayerManager: NSObject, PlayerManagerProtocol {
             UserDefaults.standard.set(data, forKey: Self.queueStateKey)
         }
         logger.debug("Saved queue state: \(self.queue.count) songs, index \(self.currentIndex)")
+        prepareNextQueueTrack()
     }
 
     /// Restores the queue and current track from persistent storage.
@@ -1662,6 +1723,116 @@ final class PlayerManager: NSObject, PlayerManagerProtocol {
 }
 
 extension PlayerManager {
+
+    func setSleepTimer(minutes: Int, fadesOut: Bool = true) {
+        sleepTimerGeneration = UUID()
+        sleepTimerPlan = .minutes(minutes, startingAt: Date(), fadesOut: fadesOut)
+        sleepTimerPausePending = false
+        updateComfortEnvelope()
+        ensureComfortTask()
+    }
+
+    func setSleepTimerAtTrackEnd(fadesOut: Bool = true) {
+        guard currentTrack != nil else { return }
+        sleepTimerGeneration = UUID()
+        sleepTimerPlan = .init(mode: .endOfTrack, fadesOut: fadesOut)
+        sleepTimerPausePending = false
+        updateComfortEnvelope()
+        ensureComfortTask()
+    }
+
+    func cancelSleepTimer() {
+        sleepTimerGeneration = UUID()
+        sleepTimerPlan = nil
+        sleepTimerPausePending = false
+        updateComfortEnvelope()
+    }
+
+    func refreshPlaybackComfortPreferences() {
+        updateComfortEnvelope()
+        ensureComfortTask()
+        prepareNextQueueTrack()
+    }
+
+    private var softTransitionsEnabled: Bool {
+        UserDefaults.standard.bool(forKey: "mixtape.v41.softTransitions")
+    }
+
+    private func ensureComfortTask() {
+        guard comfortTask == nil,
+              sleepTimerPlan != nil || (softTransitionsEnabled && currentPlayerType == .native && isPlaying) else { return }
+        comfortTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                guard self.sleepTimerPlan != nil ||
+                      (self.softTransitionsEnabled && self.currentPlayerType == .native && self.isPlaying) else {
+                    self.comfortTask = nil
+                    return
+                }
+                self.updateComfortEnvelope()
+                do { try await Task.sleep(for: .milliseconds(250)) }
+                catch { return }
+            }
+        }
+    }
+
+    private func updateComfortEnvelope() {
+        let now = Date()
+        if !sleepTimerPausePending, sleepTimerPlan?.shouldPause(at: now) == true {
+            sleepTimerPausePending = true
+            let generation = sleepTimerGeneration
+            Task { @MainActor [weak self] in
+                await self?.finishSleepTimer(atTrackEnd: false, expectedGeneration: generation)
+            }
+            return
+        }
+        let advance = audioPlayer?.isPlaying == true ? min(1.25, max(0, now.timeIntervalSince(lastPlaybackSampleAt))) : 0
+        let estimated = max(0, progress + advance)
+        let actualDuration = (audioPlayer as? YTMusicNativePlayer)?.actualMediaDuration
+        let completionDuration = currentPlayerType == .native ? actualDuration : (duration > 0 ? duration : nil)
+        let remaining = completionDuration.map { max(0, $0 - estimated) }
+        let timerGain = sleepTimerPlan?.gain(at: now, trackRemaining: remaining) ?? 1
+        let transitionGain = softTransitionsEnabled && currentPlayerType == .native ?
+            (isTransitioningTrack ? 0 : MixtapeSoftPlaybackEnvelope.gain(position: estimated,
+                duration: actualDuration ?? duration,
+                hasFollowingTrack: actualDuration != nil && (currentIndex < queue.count - 1 || repeatMode != .off))) : 1
+        let gain = min(timerGain, transitionGain)
+        guard abs(gain - comfortGain) > 0.005 else { return }
+        comfortGain = gain
+        applyComfortVolume()
+    }
+
+    private func applyComfortVolume() {
+        audioPlayer?.setVolume(Float(max(0, min(1, volume * comfortGain))))
+    }
+
+    private func finishSleepTimer(atTrackEnd: Bool, expectedGeneration: UUID? = nil) async {
+        if let expectedGeneration, expectedGeneration != sleepTimerGeneration { return }
+        let reachedEnd = atTrackEnd || state == .ended
+        sleepTimerGeneration = UUID()
+        sleepTimerPausePending = true
+        sleepTimerPlan = nil
+        await pause()
+        sleepTimerStoppedAtTrackEnd = reachedEnd
+        comfortGain = 1
+        applyComfortVolume()
+        sleepTimerPausePending = false
+    }
+
+    private func prepareNextQueueTrack() {
+        guard let native = audioPlayer as? YTMusicNativePlayer else { return }
+        // During Next, the queue cursor changes before loadVideo consumes the
+        // prepared candidate. Do not evict it for the following song yet.
+        guard playbackQueue.current?.track.videoId == currentTrack?.videoId else { return }
+        let enabled = UserDefaults.standard.object(forKey: "mixtape.v41.prepareNextTrack") as? Bool ?? true
+        guard enabled, isPlaying, !isPlayingOffline, repeatMode != .one,
+              let next = playbackQueue.upcoming.first,
+              Container.shared.downloadManager().localFileURL(for: next.track.videoId) == nil else {
+            native.cancelPreparedStream()
+            return
+        }
+        native.prepareStream(videoId: next.track.videoId)
+    }
 
     /// Current playback state.
     enum PlaybackState: Equatable, Sendable {

@@ -107,8 +107,11 @@ nonisolated enum MixtapeHTTPAudioTransfer {
     /// total, so missing/stale metadata never forces the broken full-file path.
     static func fetch(
         url: URL, expectedBytes: Int64, userAgent: String,
+        allowsCellularAccess: Bool = true, maximumBytes: Int64 = maximumFileSize,
         progress: @escaping @MainActor (Double) -> Void
     ) async throws -> URL {
+        let allowedBytes = min(maximumFileSize, maximumBytes)
+        guard allowedBytes > 0 else { throw Failure.invalidSize }
         let output = FileManager.default.temporaryDirectory.appendingPathComponent("mixtape-audio-\(UUID().uuidString).m4a")
         guard FileManager.default.createFile(atPath: output.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
         let writer: FileHandle
@@ -116,6 +119,7 @@ nonisolated enum MixtapeHTTPAudioTransfer {
         catch { try? FileManager.default.removeItem(at: output); throw error }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForResource = 90
+        configuration.allowsCellularAccess = allowsCellularAccess
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
         do {
@@ -124,20 +128,22 @@ nonisolated enum MixtapeHTTPAudioTransfer {
             repeat {
                 try Task.checkCancellation()
                 // HTTP Content-Range, rather than an API length hint, determines EOF.
-                let requestedEnd = min(offset + chunkSize - 1, (total ?? maximumFileSize) - 1)
-                let request = request(url: url, userAgent: userAgent, start: offset, end: requestedEnd)
-                let (temporary, response) = try await downloadRange(request, session: session)
+                let requestedEnd = min(offset + chunkSize - 1, (total ?? allowedBytes) - 1)
+                var request = request(url: url, userAgent: userAgent, start: offset, end: requestedEnd)
+                request.allowsCellularAccess = allowsCellularAccess
+                let (temporary, response) = try await downloadRange(request, session: session, maximumBytes: allowedBytes)
                 do {
                     defer { try? FileManager.default.removeItem(at: temporary) }
                     guard let http = response as? HTTPURLResponse else { throw Failure.invalidResponse }
                     guard http.statusCode == 206 || (http.statusCode == 200 && offset == 0)
                     else { throw Failure.unexpectedHTTP(http.statusCode) }
                     let size = Int64(try temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
-                    guard size > 0, size <= maximumFileSize else { throw Failure.invalidSize }
+                    guard size > 0, size <= allowedBytes else { throw Failure.invalidSize }
                     try validateMediaType(http)
                     if http.statusCode == 206 {
                         let range = try ByteRange(http.value(forHTTPHeaderField: "Content-Range") ?? "")
                         try range.validate(offset: offset, requestedEnd: requestedEnd, previousTotal: total, received: size)
+                        guard range.total <= allowedBytes else { throw Failure.invalidSize }
                         total = range.total
                     } else {
                         if http.expectedContentLength > 0, http.expectedContentLength != size {
@@ -158,7 +164,7 @@ nonisolated enum MixtapeHTTPAudioTransfer {
                     offset += size
                     await progress(Double(offset) / Double(total ?? offset))
                 }
-            } while offset < (total ?? maximumFileSize)
+            } while offset < (total ?? allowedBytes)
             try Task.checkCancellation()
             try writer.close()
             return output
@@ -169,9 +175,9 @@ nonisolated enum MixtapeHTTPAudioTransfer {
         }
     }
 
-    private static func downloadRange(_ request: URLRequest, session: URLSession) async throws -> (URL, URLResponse) {
+    private static func downloadRange(_ request: URLRequest, session: URLSession, maximumBytes: Int64) async throws -> (URL, URLResponse) {
         for attempt in 0...1 {
-            let limiter = AudioDownloadLimitDelegate(limit: maximumFileSize)
+            let limiter = AudioDownloadLimitDelegate(limit: maximumBytes)
             do {
                 let result = try await session.download(for: request, delegate: limiter)
                 if let http = result.1 as? HTTPURLResponse, http.statusCode == 429 || http.statusCode >= 500 {

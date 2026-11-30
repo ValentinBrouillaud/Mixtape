@@ -23,6 +23,12 @@ final class YTMusicNativePlayer: YTMusicPlayer {
     private var streamFetchTime: Date?
     private var pendingSeek: TimeInterval?
     private var lastReportedPosition: TimeInterval = 0
+    private var preparationTask: Task<Void, Never>?
+    private var preparationID: String?
+    private var preparationQuality = ""
+    private var preparationDate = Date.distantPast
+    private var preparationToken = UUID()
+    private var preparedStream: StreamFetchResult?
 
     private(set) var currentVideoId: String?
     private(set) var currentAudioFormat: AudioFormatInfo?
@@ -34,6 +40,12 @@ final class YTMusicNativePlayer: YTMusicPlayer {
     private(set) var lastPlaybackProgressAt: Date?
 
     var isPlaying: Bool { session?.isPlaying ?? false }
+    /// Use decoded container timing for fades; rounded API timing must never
+    /// attenuate the final musical seconds of a longer real asset.
+    var actualMediaDuration: TimeInterval? {
+        guard let value = session?.playerItem.duration.seconds, value.isFinite, value > 0 else { return nil }
+        return value
+    }
     var audioFormatDescription: String? { currentAudioFormat?.description }
 
     func loadVideo(videoId: String) async {
@@ -65,12 +77,23 @@ final class YTMusicNativePlayer: YTMusicPlayer {
 
     private func resolveStream(videoId: String, serial: Int) async {
         guard currentVideoId == videoId, streamRequestSerial == serial, !Task.isCancelled else { return }
+        if preparationID != nil, preparationID != videoId { cancelPreparedStream() }
         isResolvingStream = true
         nativeStreamFetchCompletedAt = nil
         MixtapeNativeAudioTrace.add("native request #\(serial) resolving; excluded profiles=\(rejectedClients.count)")
         let quality = UserDefaults.standard.string(forKey: "mixtape.ios18.streamingQuality") ?? "balanced"
-        let result = await streamFetcher.fetchStream(videoId: videoId, excludingClients: rejectedClients) {
-            $0.preferredNativeAudioFormat(quality: quality)
+        let result: Result<StreamFetchResult, Error>
+        if let prepared = preparedStream,
+           MixtapePreparedStreamPolicy.isReusable(videoID: preparationID ?? "", requestedID: videoId,
+               quality: preparationQuality, requestedQuality: quality, createdAt: preparationDate, now: Date()),
+           !rejectedClients.contains(prepared.client.name) {
+            result = .success(prepared)
+            cancelPreparedStream()
+            MixtapeNativeAudioTrace.add("using prepared next-track stream metadata")
+        } else {
+            result = await streamFetcher.fetchStream(videoId: videoId, excludingClients: rejectedClients) {
+                $0.preferredNativeAudioFormat(quality: quality)
+            }
         }
         guard currentVideoId == videoId, streamRequestSerial == serial, !Task.isCancelled else { return }
         isResolvingStream = false
@@ -227,6 +250,38 @@ final class YTMusicNativePlayer: YTMusicPlayer {
         guard volume.isFinite else { return }
         self.volume = max(0, min(1, volume))
         session?.volume = self.volume
+    }
+
+    /// Resolve one upcoming candidate without loading/playing it or saving audio.
+    /// A separate fetcher prevents speculative work from changing the active
+    /// stream's client identity, retry budget or resource-loader headers.
+    func prepareStream(videoId: String) {
+        guard videoId != currentVideoId else { return }
+        let quality = UserDefaults.standard.string(forKey: "mixtape.ios18.streamingQuality") ?? "balanced"
+        if MixtapePreparedStreamPolicy.isReusable(videoID: preparationID ?? "", requestedID: videoId,
+            quality: preparationQuality, requestedQuality: quality, createdAt: preparationDate, now: Date()) { return }
+        cancelPreparedStream()
+        preparationID = videoId
+        preparationQuality = quality
+        preparationDate = Date()
+        let token = preparationToken
+        preparationTask = Task { @MainActor [weak self] in
+            let fetcher = StreamFetcher()
+            let result = await fetcher.fetchStream(videoId: videoId) { $0.preferredNativeAudioFormat(quality: quality) }
+            guard let self, !Task.isCancelled, self.preparationToken == token else { return }
+            if case let .success(stream) = result { self.preparedStream = stream }
+            self.preparationTask = nil
+        }
+    }
+
+    func cancelPreparedStream() {
+        preparationToken = UUID()
+        preparationTask?.cancel()
+        preparationTask = nil
+        preparationID = nil
+        preparationQuality = ""
+        preparationDate = .distantPast
+        preparedStream = nil
     }
 
     func stop() {
