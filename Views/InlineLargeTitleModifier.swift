@@ -2,7 +2,7 @@
 //  InlineLargeTitleModifier.swift
 //  Mixtape
 //
-//  Inline large navigation title that fades out on scroll (iOS).
+//  Native large navigation titles and floating toolbar controls (iOS).
 //
 
 
@@ -13,34 +13,19 @@ import SwiftUI
 struct InlineLargeTitleModifier<TrailingContent: View>: ViewModifier {
     let title: LocalizedStringKey
     let trailingContent: TrailingContent
-    @Environment(\.colorScheme) private var scheme
+    var showsTrailingContent = true
 
     func body(content: Content) -> some View {
         content
-            .navigationTitle("")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarTitleDisplayMode(.inline)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.large)
             .toolbar { headerToolbar }
-            .toolbarBackground(MixtapePalette.background(scheme), for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-    }
-
-    private var header: some View {
-        HStack(spacing: 12) {
-            trailingContent
-            Text(title).font(.system(size: 24, weight: .bold)).lineLimit(1)
-        }
-        .foregroundStyle(.primary)
-        .padding(.vertical, 4)
     }
 
     @ToolbarContentBuilder
     private var headerToolbar: some ToolbarContent {
-        if #available(iOS 26.0, *) {
-            ToolbarItem(placement: .topBarLeading) { header }
-                .sharedBackgroundVisibility(.hidden)
-        } else {
-            ToolbarItem(placement: .topBarLeading) { header }
+        if showsTrailingContent {
+            ToolbarItem(placement: .topBarTrailing) { trailingContent }
         }
     }
 
@@ -61,7 +46,8 @@ extension View {
     func inlineLargeTitle(_ title: LocalizedStringKey) -> some View {
         modifier(InlineLargeTitleModifier(
             title: title,
-            trailingContent: Spacer()
+            trailingContent: EmptyView(),
+            showsTrailingContent: false
         ))
     }
 }

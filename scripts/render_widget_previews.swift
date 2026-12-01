@@ -4,7 +4,8 @@ import ImageIO
 import SwiftUI
 import WidgetKit
 
-/// Native layouts using demo metadata; these are not signed iPhone screenshots.
+/// SwiftUI/AppKit layouts using demo metadata, not iPhone screenshots.
+/// The real iOS 26 tab bar and WidgetKit compositor require device/simulator capture.
 @main
 @MainActor
 enum WidgetPreviewRenderer {
@@ -83,11 +84,40 @@ enum WidgetPreviewRenderer {
             try render(player, to: output.appendingPathComponent("app-player-\(label).png"))
             try render(fullPlayer(image: covers[0]).environment(\.colorScheme, scheme).frame(width: 320, height: 568),
                 to: output.appendingPathComponent("app-player-compact-\(label).png"))
+            try render(fullPlayer(image: covers[0])
+                .environment(\.colorScheme, scheme)
+                .environment(\.accessibilityReduceTransparency, true)
+                .frame(width: 390, height: 760),
+                to: output.appendingPathComponent("app-player-reduced-transparency-\(label).png"))
+            try render(fullPlayer(image: covers[0])
+                .environment(\.colorScheme, scheme)
+                .environment(\.dynamicTypeSize, .accessibility2)
+                .frame(width: 390, height: 844),
+                to: output.appendingPathComponent("app-player-accessibility-\(label).png"))
+            try render(glassMiniPlayer(covers: covers, title: titles[0])
+                .environment(\.colorScheme, scheme),
+                to: output.appendingPathComponent("app-mini-player-glass-\(label).png"))
             try render(HStack(alignment: .top, spacing: 20) { app; player }.padding(24)
                 .background(Color(white: scheme == .dark ? 0.025 : 0.92)),
                 to: output.appendingPathComponent("app-overview-\(label).png"))
         }
-        print("Rendered 26 light/dark app and widget layout previews using demo metadata, including monochrome playback-control contrast.")
+        let provenance: [String: Any] = [
+            "renderingHost": "SwiftUI hosted in AppKit on macOS",
+            "expectedPNGCount": 32,
+            "demonstrationData": true,
+            "isIPhoneScreenshot": false,
+            "isIOSSimulatorScreenshot": false,
+            "nativeIOSTabBarCaptured": false,
+            "widgetSystemCompositorCaptured": false,
+            "usesProductionWidgetViews": true,
+            "usesProductionMiniAndFullPlayerLayouts": true,
+            "homeIsDemonstrationComposition": true,
+            "additionalChecks": ["reduced-transparency", "accessibility-text-size", "floating-glass-mini-player"],
+            "scope": "AppKit previews cover shared layouts and widget content; native iOS navigation and Liquid Glass composition require separate device or simulator validation."
+        ]
+        try JSONSerialization.data(withJSONObject: provenance, options: [.prettyPrinted, .sortedKeys])
+            .write(to: output.appendingPathComponent("preview-provenance.json"), options: .atomic)
+        print("Rendered 32 light/dark SwiftUI/AppKit app and widget previews with demo metadata, including accessibility layouts; these do not capture the native iOS tab bar or WidgetKit compositor.")
     }
 
     private static func art(_ image: CGImage) -> some View {
@@ -138,10 +168,29 @@ enum WidgetPreviewRenderer {
             VStack(spacing: 6) {
                 MixtapeMiniPlayerLayout(title: titles[0], artist: "Nova", isPlaying: true, fraction: 0.3,
                     onOpen: {}, onPlayPause: {}, onNext: {}) { art(covers[0]) }.padding(.horizontal, 8)
-                MixtapeBottomNavigation(selected: .home, onSelect: { _ in })
-            }.padding(.top, 6).padding(.bottom, 20)
+                // Production uses the native iOS TabView in v42. Drawing the old
+                // custom bar here would misrepresent its Liquid Glass appearance.
+            }.padding(.top, 6).padding(.bottom, 16)
         }
         .frame(width: 390, height: 760).mixtapeScreenStyle()
+    }
+
+    private static func glassMiniPlayer(covers: [CGImage], title: String) -> some View {
+        ZStack {
+            MixtapeImmersiveBackground()
+            HStack(spacing: 0) {
+                ForEach(0..<covers.count, id: \.self) { index in
+                    art(covers[index]).frame(width: 110, height: 180).clipped()
+                }
+            }
+            .blur(radius: 28)
+            .opacity(0.35)
+            MixtapeMiniPlayerLayout(title: title, artist: "Nova", isPlaying: true, fraction: 0.3,
+                onOpen: {}, onPlayPause: {}, onNext: {}) { art(covers[0]) }
+                .padding(.horizontal, 16)
+        }
+        .frame(width: 390, height: 180)
+        .clipped()
     }
 
     private static func fullPlayer(image: CGImage) -> some View {
