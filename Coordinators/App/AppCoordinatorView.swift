@@ -348,7 +348,6 @@ struct AppCoordinatorView: View {
                 showFullscreenPlayer: $showFullscreenPlayer)
                 .environment(playerBarAppearance)
                 .matchedTransitionSource(id: "player", in: playerNamespace)
-                .bottomAccessorySizeConstrained()
         })
         .tabBarMinimizeBehavior(reduceMotion ? .never : .onScrollDown)
         .fullScreenCover(isPresented: $showFullscreenPlayer) {
