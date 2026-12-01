@@ -7,6 +7,7 @@ import SwiftUI
 struct PlayerBarCover: View {
     @Bindable var viewModel: PlayerViewModel
     let onDismiss: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Namespace private var animation
 
@@ -205,7 +206,7 @@ struct PlayerBarCover: View {
                 .foregroundStyle(.white)
                 .frame(width: 60, height: 60)
                 .background(MixtapePalette.accent, in: Circle())
-                .contentTransition(.symbolEffect(.replace))
+                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
         }
         .buttonStyle(.plain)
         .frame(width: 64)
@@ -260,7 +261,7 @@ struct PlayerBarCover: View {
                         Circle()
                             .fill(MixtapePalette.accent.opacity(viewModel.shuffleEnabled ? 0.2 : 0))
                     }
-                    .animation(.easeInOut(duration: 0.3), value: viewModel.shuffleEnabled)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: viewModel.shuffleEnabled)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Shuffle")
@@ -268,7 +269,7 @@ struct PlayerBarCover: View {
 
             // Lyrics
             Button {
-                withAnimation(.easeInOut) {
+                withAnimation(reduceMotion ? nil : .easeInOut) {
                     if viewModel.showLyrics {
                         viewModel.showLyrics = false
                     } else {
@@ -286,14 +287,16 @@ struct PlayerBarCover: View {
                         Circle()
                             .fill(MixtapePalette.accent.opacity(viewModel.showLyrics ? 0.2 : 0))
                     }
-                    .animation(.easeInOut, value: viewModel.showLyrics)
+                    .animation(reduceMotion ? nil : .easeInOut, value: viewModel.showLyrics)
             }
             .disabled(viewModel.currentTrack == nil)
             .buttonStyle(.plain)
+            .accessibilityLabel("Paroles")
+            .accessibilityValue(viewModel.showLyrics ? "Ouvertes" : "Fermées")
 
             // Queue
             Button {
-                withAnimation(.easeInOut) {
+                withAnimation(reduceMotion ? nil : .easeInOut) {
                     if viewModel.showQueue {
                         viewModel.showQueue = false
                     } else {
@@ -310,7 +313,7 @@ struct PlayerBarCover: View {
                         Circle()
                             .fill(MixtapePalette.accent.opacity(viewModel.showQueue ? 0.2 : 0))
                     }
-                    .animation(.easeInOut, value: viewModel.showQueue)
+                    .animation(reduceMotion ? nil : .easeInOut, value: viewModel.showQueue)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Queue")
@@ -323,14 +326,14 @@ struct PlayerBarCover: View {
                 Image(systemName: viewModel.repeatIcon)
                     .font(.title3)
                     .foregroundStyle(viewModel.repeatMode != .off ? MixtapePalette.accent : Color.secondary)
-                    .contentTransition(.symbolEffect(.replace))
+                    .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                     .frame(width: 30, height: 30)
                     .padding(4)
                     .background {
                         Circle()
                             .fill(MixtapePalette.accent.opacity(viewModel.repeatMode != .off ? 0.2 : 0))
                     }
-                    .animation(.easeInOut, value: viewModel.repeatMode)
+                    .animation(reduceMotion ? nil : .easeInOut, value: viewModel.repeatMode)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Repeat")

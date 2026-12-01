@@ -14,6 +14,7 @@ struct AppCoordinatorView: View {
     @Environment(\.showCommandBar) private var showCommandBar
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var sidebarWidth: CGFloat = 250
     #if os(iOS)
@@ -40,7 +41,7 @@ struct AppCoordinatorView: View {
         .background(MixtapePalette.background(colorScheme))
         .tint(MixtapePalette.accent)
         .environment(\.openArtist, openArtist)
-        .animation(.easeInOut(duration: 0.2), value: playerManager.showMiniPlayer)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: playerManager.showMiniPlayer)
         .overlay {
             if coordinator.showCommandBarSheet {
                 commandBarOverlay()
@@ -144,9 +145,9 @@ struct AppCoordinatorView: View {
                 }
 
             CommandBarView(isPresented: $coordinator.showCommandBarSheet, onSearch: performCommandBarSearch)
-                .transition(.opacity.combined(with: .scale(scale: 0.95)))
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.95)))
         }
-        .animation(.easeInOut(duration: 0.15), value: coordinator.showCommandBarSheet)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: coordinator.showCommandBarSheet)
     }
 
     private func performCommandBarSearch(_ query: String) {
@@ -305,15 +306,6 @@ struct AppCoordinatorView: View {
     #endif
 
     #if os(iOS)
-    private var selectedMusicTab: MixtapeMainTab {
-        switch coordinator.navigationSelection {
-        case .search: .search
-        case .explore: .discovery
-        case .library, .libraryArtists, .libraryAlbums, .libraryPlaylist: .library
-        default: .home
-        }
-    }
-
     @ViewBuilder
     private func iOSMainContent() -> some View {
         TabView(selection: $coordinator.navigationSelection) {
@@ -338,7 +330,7 @@ struct AppCoordinatorView: View {
                 }
             }
             
-            Tab("Search", systemImage: "magnifyingglass", value: NavigationItem.search) {
+            Tab("Search", systemImage: "magnifyingglass", value: NavigationItem.search, role: .search) {
                 LazyView {
                     SearchCoordinatorView(
                         coordinator: coordinator.searchCoordinator,
@@ -350,33 +342,16 @@ struct AppCoordinatorView: View {
         }
         .environment(playerBarAppearance)
         .environment(\.mixtapeMiniPlayerVisible, false)
-        .toolbar(.hidden, for: .tabBar)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 6) {
-                if playerManager.currentTrack != nil {
-                    PlayerBar(viewModel: coordinator.playerViewModel, actualColorScheme: colorScheme,
-                        showFullscreenPlayer: $showFullscreenPlayer)
-                        .environment(playerBarAppearance)
-                        .matchedTransitionSource(id: "player", in: playerNamespace)
-                        .padding(.horizontal, 8)
-                }
-                MixtapeBottomNavigation(selected: selectedMusicTab) { tab in
-                    switch tab {
-                    case .home: coordinator.navigationSelection = .home
-                    case .discovery: coordinator.navigationSelection = .explore
-                    case .library: coordinator.navigationSelection = .library
-                    case .search: coordinator.navigationSelection = .search
-                    }
-                }
-            }
-            .padding(.top, 6)
-            .background(MixtapePalette.background(colorScheme).ignoresSafeArea(edges: .bottom))
-        }
+        .tabViewStyle(.sidebarAdaptable)
+        .modifier(MixtapePlayerAccessory(isEnabled: playerManager.currentTrack != nil) {
+            PlayerBar(viewModel: coordinator.playerViewModel, actualColorScheme: colorScheme,
+                showFullscreenPlayer: $showFullscreenPlayer)
+                .environment(playerBarAppearance)
+                .matchedTransitionSource(id: "player", in: playerNamespace)
+        })
+        .tabBarMinimizeBehavior(reduceMotion ? .never : .onScrollDown)
         .fullScreenCover(isPresented: $showFullscreenPlayer) {
-            PlayerBarCover(viewModel: coordinator.playerViewModel,
-                onDismiss: { showFullscreenPlayer = false })
-                .environment(\.colorScheme, colorScheme)
-                .navigationTransition(.zoom(sourceID: "player", in: playerNamespace))
+            fullscreenPlayer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .toolbar {
@@ -407,6 +382,18 @@ struct AppCoordinatorView: View {
         .sheet(isPresented: $coordinator.showSettings) {
             SettingsView(viewModel: coordinator.settingsCoordinator.settingsViewModel)
                 .presentationDetents([.large])
+        }
+    }
+
+    @ViewBuilder
+    private func fullscreenPlayer() -> some View {
+        let player = PlayerBarCover(viewModel: coordinator.playerViewModel,
+            onDismiss: { showFullscreenPlayer = false })
+            .environment(\.colorScheme, colorScheme)
+        if reduceMotion {
+            player
+        } else {
+            player.navigationTransition(.zoom(sourceID: "player", in: playerNamespace))
         }
     }
     #endif
@@ -457,6 +444,26 @@ struct AppCoordinatorView: View {
     }
     #endif
 }
+
+#if os(iOS)
+/// Keep the same tab hierarchy when playback starts or stops, so navigation
+/// stacks and search state survive changes to the accessory's visibility.
+private struct MixtapePlayerAccessory<Accessory: View>: ViewModifier {
+    let isEnabled: Bool
+    @ViewBuilder var accessory: () -> Accessory
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.1, *) {
+            content.tabViewBottomAccessory(isEnabled: isEnabled, content: accessory)
+        } else {
+            content.tabViewBottomAccessory {
+                if isEnabled { accessory() }
+            }
+        }
+    }
+}
+#endif
 
 
 // MARK: - NavigationItem

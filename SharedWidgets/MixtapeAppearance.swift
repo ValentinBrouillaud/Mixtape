@@ -20,4 +20,11 @@ nonisolated enum MixtapePalette {
     static func raised(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? Color(white: 0.17) : Color(white: 0.93)
     }
+    // App content atmosphere, separate from WidgetKit's container palette.
+    static func atmosphereAccent(_ scheme: ColorScheme) -> Color {
+        accent.opacity(scheme == .dark ? 0.28 : 0.13)
+    }
+    static func atmosphereSecondary(_ scheme: ColorScheme) -> Color {
+        Color(red: 0.32, green: 0.25, blue: 0.66).opacity(scheme == .dark ? 0.16 : 0.08)
+    }
 }

@@ -18,18 +18,11 @@ struct PlayerBar: View {
     var actualColorScheme: ColorScheme = .dark
     @Binding var showFullscreenPlayer: Bool
     @Environment(PlayerBarAppearance.self) private var appearance
+    @Environment(\.tabViewBottomAccessoryPlacement) private var accessoryPlacement
     @State private var showErrorDetails = false
 
     private var effectiveColorScheme: ColorScheme {
         appearance.colorSchemeOverride ?? actualColorScheme
-    }
-
-    private var primaryTextColor: Color {
-        effectiveColorScheme == .dark ? .white : .black
-    }
-
-    private var secondaryTextColor: Color {
-        effectiveColorScheme == .dark ? .white.opacity(0.6) : .black.opacity(0.6)
     }
 
     private var progressFraction: CGFloat {
@@ -49,7 +42,9 @@ struct PlayerBar: View {
             onPlayPause: { viewModel.playPause() },
             onNext: { viewModel.next() },
             onError: viewModel.playbackError == nil ? nil : { showErrorDetails = true },
-            onOpenWeb: viewModel.currentPlayerType == .webView ? { viewModel.revealWebPlayer() } : nil
+            onOpenWeb: viewModel.currentPlayerType == .webView ? { viewModel.revealWebPlayer() } : nil,
+            embeddedInSystemAccessory: true,
+            isInline: accessoryPlacement == .inline
         ) {
             RemoteImage(url: viewModel.currentTrack?.thumbnailURL?.cardThumbnailURL) {
                 Rectangle().fill(.quaternary)
@@ -57,6 +52,7 @@ struct PlayerBar: View {
             }
             .aspectRatio(contentMode: .fill)
         }
+        .environment(\.colorScheme, effectiveColorScheme)
         .sheet(isPresented: $showErrorDetails) {
             NavigationStack {
                 ScrollView {

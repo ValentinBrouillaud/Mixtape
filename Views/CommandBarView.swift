@@ -90,8 +90,7 @@ struct CommandBarView: View {
             }
         }
         .frame(maxWidth: 500)
-        .background(.regularMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .mixtapeGlassSurface(cornerRadius: 26, interactive: false)
         .shadow(color: .black.opacity(0.2), radius: 20, y: 10)
         .padding(.horizontal, 16)
         .onAppear {
