@@ -69,8 +69,8 @@ enum AISessionType: String, CaseIterable, Sendable {
 ///
 /// ## Performance
 ///
-/// Call `warmup()` at app launch to pre-initialize the model. This uses the official
-/// `prewarm()` API to load model resources without sending dummy prompts.
+/// Intelligence is optional. Reading availability does not load model resources;
+/// an explicit warmup is reserved for an imminent user-requested AI interaction.
 @MainActor
 @Observable
 @available(iOS 26.0, *)
@@ -82,8 +82,9 @@ final class FoundationModelsService {
 
     // MARK: - Published State
 
-    /// Current availability status of Foundation Models.
-    private(set) var availability: SystemLanguageModel.Availability = .unavailable(.modelNotReady)
+    /// Observe the system model directly instead of retaining a launch-time copy.
+    /// Availability can change when a model download or system setting changes.
+    var availability: SystemLanguageModel.Availability { model.availability }
 
     /// Whether the service has completed warmup.
     private(set) var isWarmedUp: Bool = false
@@ -109,6 +110,7 @@ final class FoundationModelsService {
 
     private let logger = DiagnosticsLogger.ai
     private static let disabledKey = "intelligence.disabled"
+    private let model = SystemLanguageModel.default
 
     // MARK: - Initialization
 
@@ -120,29 +122,23 @@ final class FoundationModelsService {
 
     /// Warms up the Foundation Models session in the background.
     ///
-    /// Call this from app launch to pre-initialize the model for faster first use.
-    /// Uses the official `prewarm()` API to eagerly load model resources into memory
-    /// without sending dummy prompts.
+    /// Call only when an AI interaction is imminent. Music playback and login do
+    /// not require a ready model or wait for model initialization.
     ///
-    /// - Note: This should be called when you're confident the user will engage
-    ///   with AI features. For Mixtape, we call this at launch since AI is a core feature.
     func warmup() async {
+        guard !isDisabledByUser else { return }
         self.logger.info("Starting Foundation Models warmup")
-
-        // Check availability
-        self.availability = SystemLanguageModel.default.availability
 
         switch self.availability {
         case .available:
             self.logger.info("Foundation Models available")
             await self.prewarmSession()
+            self.isWarmedUp = true
         case let .unavailable(reason):
             self.logger.info("Foundation Models unavailable: \(String(describing: reason))")
         @unknown default:
             self.logger.warning("Unknown Foundation Models availability state")
         }
-
-        self.isWarmedUp = true
     }
 
     // MARK: - Specialized Session Factories

@@ -52,6 +52,8 @@ Thumbs.db
 ios18-reports/
 build-ios18-*/
 test-ios18-*/
+build-ios26-*/
+test-ios26-*/
 __pycache__/
 *.pyc
 *.dSYM.zip

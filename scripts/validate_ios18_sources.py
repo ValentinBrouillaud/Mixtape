@@ -32,7 +32,7 @@ REQUIRED_SOURCES = (
 )
 
 
-def check_sources(root: Path) -> dict:
+def check_sources(root: Path, *, minimum_ios: str = "18.0", require_compat: bool = True) -> dict:
     project = root / "Mixtape.xcodeproj/project.pbxproj"
     source = project.read_text(encoding="utf-8")
     section = source.split("/* Begin XCBuildConfiguration section */", 1)[1].split(
@@ -49,11 +49,14 @@ def check_sources(root: Path) -> dict:
             raise ValueError("App configuration has no name")
         name = name.group(1)
         minima = re.findall(r"(?m)^\s*IPHONEOS_DEPLOYMENT_TARGET = ([^;]+);", block)
-        if minima != ["18.0"]:
-            raise ValueError(f"{name}: expected iOS 18.0 deployment target, found {minima}")
+        if minima != [minimum_ios]:
+            raise ValueError(f"{name}: expected iOS {minimum_ios} deployment target, found {minima}")
         conditions = re.findall(r"(?m)^\s*SWIFT_ACTIVE_COMPILATION_CONDITIONS = ([^;]+);", block)
-        if len(conditions) != 1 or "IOS18_COMPAT" not in conditions[0].replace('"', "").split():
-            raise ValueError(f"{name}: IOS18_COMPAT compilation condition is missing")
+        if len(conditions) != 1:
+            raise ValueError(f"{name}: expected one compilation condition declaration")
+        has_compat = "IOS18_COMPAT" in conditions[0].replace('"', "").split()
+        if has_compat != require_compat:
+            raise ValueError(f"{name}: IOS18_COMPAT must be {'present' if require_compat else 'absent'}")
         if "MIXTAPE_HOST_APP" not in conditions[0].replace('"', "").split():
             raise ValueError(f"{name}: audio widget actions must route to the host player")
         configurations.append(name)
@@ -63,6 +66,20 @@ def check_sources(root: Path) -> dict:
     widget_configs = [block for block in blocks if "com.alexcding.mixtape.widgets" in block]
     if len(widget_configs) != 2 or any("MIXTAPE_HOST_APP" in block for block in widget_configs):
         raise ValueError("Widget configurations must include the shared intent without host-only player code")
+    widget_names = []
+    for block in widget_configs:
+        name = re.search(r"(?m)^\s*name = (\w+);", block)
+        if not name:
+            raise ValueError("Widget configuration has no name")
+        widget_names.append(name.group(1))
+        minima = re.findall(r"(?m)^\s*IPHONEOS_DEPLOYMENT_TARGET = ([^;]+);", block)
+        if minima != [minimum_ios]:
+            raise ValueError(f"Widget {name.group(1)}: expected iOS {minimum_ios}, found {minima}")
+        conditions = re.findall(r"(?m)^\s*SWIFT_ACTIVE_COMPILATION_CONDITIONS = ([^;]+);", block)
+        if len(conditions) != 1 or ("IOS18_COMPAT" in conditions[0].replace('"', "").split()) != require_compat:
+            raise ValueError(f"Widget {name.group(1)}: IOS18_COMPAT must be {'present' if require_compat else 'absent'}")
+    if sorted(widget_names) != ["Debug", "Release"]:
+        raise ValueError(f"Expected Debug and Release widget configurations, found {widget_names}")
 
     for relative in REQUIRED_SOURCES:
         path = root / relative
@@ -82,26 +99,33 @@ def check_sources(root: Path) -> dict:
     return {
         "kind": "static source prerequisites",
         "configurations": configurations,
-        "minimumIOS": "18.0",
+        "minimumIOS": minimum_ios,
+        "IOS18_COMPAT": require_compat,
         "requiredSources": list(REQUIRED_SOURCES),
         "backgroundAudioDeclared": True,
         "widgetPlaybackHostRouting": True,
     }
 
 
-def check_build_settings(path: Path) -> dict:
+def check_build_settings(path: Path, *, minimum_ios: str = "18.0", require_compat: bool = True,
+                         target_name: str = "Mixtape", required_sdk: str | None = None) -> dict:
     settings = json.loads(path.read_text(encoding="utf-8"))
-    targets = [entry["buildSettings"] for entry in settings if entry.get("target") == "Mixtape"]
+    targets = [entry["buildSettings"] for entry in settings if entry.get("target") == target_name]
     if len(targets) != 1:
-        raise ValueError(f"Expected one Mixtape target in effective build settings; found {len(targets)}")
+        raise ValueError(f"Expected one {target_name} target in effective build settings; found {len(targets)}")
     target = targets[0]
-    if target.get("IPHONEOS_DEPLOYMENT_TARGET") != "18.0":
-        raise ValueError("Effective Mixtape IPHONEOS_DEPLOYMENT_TARGET must be 18.0")
-    if "IOS18_COMPAT" not in target.get("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "").split():
-        raise ValueError("Effective Mixtape settings do not contain IOS18_COMPAT")
-    if "MIXTAPE_HOST_APP" not in target.get("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "").split():
-        raise ValueError("Effective Mixtape settings do not route widget audio actions to the host player")
-    return {"minimumIOS": "18.0", "IOS18_COMPAT": True, "MIXTAPE_HOST_APP": True, "configuration": target.get("CONFIGURATION")}
+    if target.get("IPHONEOS_DEPLOYMENT_TARGET") != minimum_ios:
+        raise ValueError(f"Effective {target_name} IPHONEOS_DEPLOYMENT_TARGET must be {minimum_ios}")
+    conditions = target.get("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "").split()
+    if ("IOS18_COMPAT" in conditions) != require_compat:
+        raise ValueError(f"Effective {target_name} IOS18_COMPAT must be {'present' if require_compat else 'absent'}")
+    is_host = target_name == "Mixtape"
+    if ("MIXTAPE_HOST_APP" in conditions) != is_host:
+        raise ValueError(f"Effective {target_name} settings have incorrect widget audio host routing")
+    if required_sdk is not None and target.get("SDK_NAME") != f"iphoneos{required_sdk}":
+        raise ValueError(f"Effective {target_name} SDK_NAME must be iphoneos{required_sdk}, found {target.get('SDK_NAME')}")
+    return {"minimumIOS": minimum_ios, "IOS18_COMPAT": require_compat, "MIXTAPE_HOST_APP": is_host,
+            "target": target_name, "SDK": target.get("SDK_NAME"), "configuration": target.get("CONFIGURATION")}
 
 
 def main() -> int:

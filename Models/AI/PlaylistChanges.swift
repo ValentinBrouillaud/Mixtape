@@ -2,7 +2,7 @@
 // importing FoundationModels or generating iOS 26-only macros.
 #if IOS18_COMPAT
 import Foundation
-struct PlaylistChanges: Sendable {
+nonisolated struct PlaylistChanges: Sendable {
     let removals: [String]
     let reorderedIds: [String]?
     let reasoning: String
@@ -14,7 +14,7 @@ import FoundationModels
 /// Represents AI-suggested changes to a playlist.
 /// Generated when the user asks to "refine" or "clean up" a playlist.
 @Generable
-struct PlaylistChanges: Sendable {
+nonisolated struct PlaylistChanges: Sendable {
     /// Video IDs of tracks to remove from the playlist.
     @Guide(description: "List of video IDs (not titles) to remove from the playlist. Empty if no removals.")
     let removals: [String]

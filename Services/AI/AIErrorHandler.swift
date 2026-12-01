@@ -9,7 +9,7 @@ import os
 /// These errors provide actionable messages that can be displayed directly to users,
 /// along with suggestions for recovery.
 @available(iOS 26.0, *)
-enum AIError: LocalizedError {
+nonisolated enum AIError: LocalizedError {
     /// The request was too complex or exceeded token limits.
     case contextWindowExceeded
 
