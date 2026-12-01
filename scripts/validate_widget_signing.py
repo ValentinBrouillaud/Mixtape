@@ -121,7 +121,8 @@ def read_bundle(bundle: Path) -> dict[str, Any]:
     return info
 
 
-def metadata_problems(host: dict[str, Any], widget: dict[str, Any], expected_build: str | None) -> list[str]:
+def metadata_problems(host: dict[str, Any], widget: dict[str, Any], expected_build: str | None,
+                      minimum_ios: str = "18.0") -> list[str]:
     problems = []
     if host.get("CFBundleIdentifier") != HOST_BUNDLE_ID:
         problems.append("Host bundle identifier changed")
@@ -132,8 +133,8 @@ def metadata_problems(host: dict[str, Any], widget: dict[str, Any], expected_bui
             problems.append(f"Host/widget mismatch for {key}")
     if expected_build is not None and str(host.get("CFBundleVersion")) != expected_build:
         problems.append("Unexpected app build number")
-    if host.get("MinimumOSVersion") != "18.0":
-        problems.append("App and widget must target iOS 18.0")
+    if host.get("MinimumOSVersion") != minimum_ios:
+        problems.append(f"App and widget must target iOS {minimum_ios}")
     if widget.get("NSExtension", {}).get("NSExtensionPointIdentifier") != "com.apple.widgetkit-extension":
         problems.append("Unexpected widget extension point")
     return problems
@@ -224,6 +225,7 @@ def main() -> int:
     parser.add_argument("--group", required=True)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--expected-build")
+    parser.add_argument("--minimum-ios", default="18.0", help="Required app/widget minimum iOS version (default: 18.0)")
     parser.add_argument("--prepare", action="store_true", help="Apply ad-hoc preparation signatures before validation")
     args = parser.parse_args()
     report: dict[str, Any] = {
@@ -231,6 +233,7 @@ def main() -> int:
         "installableOnIPhone": False,
         "requiresAppleResigningAndProvisioning": True,
         "appGroup": args.group,
+        "minimumIOS": args.minimum_ios,
         "bundles": [],
         "embeddedLibraries": [],
         "librarySignatures": [],
@@ -251,7 +254,7 @@ def main() -> int:
         host_info, widget_info = read_bundle(app), read_bundle(widget)
         for bundle, info in ((app, host_info), (widget, widget_info)):
             checked_path(bundle / info["CFBundleExecutable"], app)
-        report["problems"].extend(metadata_problems(host_info, widget_info, args.expected_build))
+        report["problems"].extend(metadata_problems(host_info, widget_info, args.expected_build, args.minimum_ios))
         if report["problems"]:
             raise ValueError("Bundle metadata validation failed before signature preparation")
         if any((bundle / "embedded.mobileprovision").exists() for bundle in (app, widget)):

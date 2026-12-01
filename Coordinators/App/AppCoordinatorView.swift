@@ -143,10 +143,19 @@ struct AppCoordinatorView: View {
                     coordinator.showCommandBarSheet = false
                 }
 
-            CommandBarView(isPresented: $coordinator.showCommandBarSheet)
+            CommandBarView(isPresented: $coordinator.showCommandBarSheet, onSearch: performCommandBarSearch)
                 .transition(.opacity.combined(with: .scale(scale: 0.95)))
         }
         .animation(.easeInOut(duration: 0.15), value: coordinator.showCommandBarSheet)
+    }
+
+    private func performCommandBarSearch(_ query: String) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        coordinator.searchCoordinator.searchViewModel.query = trimmed
+        coordinator.searchCoordinator.searchViewModel.search()
+        coordinator.navigationSelection = .search
+        coordinator.showCommandBarSheet = false
     }
 
     #if os(macOS)

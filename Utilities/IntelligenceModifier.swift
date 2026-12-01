@@ -13,9 +13,10 @@ struct RequiresIntelligenceModifier: ViewModifier {
 
     /// Access to the Foundation Models service.
     #if IOS18_COMPAT
-    @State private var isAvailable = false
+    private let isAvailable = false
 #else
-    @State private var isAvailable = FoundationModelsService.shared.isAvailable
+    @State private var intelligence = FoundationModelsService.shared
+    private var isAvailable: Bool { intelligence.isAvailable }
 #endif
 
     func body(content: Content) -> some View {
@@ -28,13 +29,6 @@ struct RequiresIntelligenceModifier: ViewModifier {
                     .opacity(self.isAvailable ? 1.0 : 0.5)
                     .help(self.isAvailable ? "" : self.unavailableMessage)
             }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .intelligenceAvailabilityChanged)) { _ in
-            #if IOS18_COMPAT
-            self.isAvailable = false
-#else
-            self.isAvailable = FoundationModelsService.shared.isAvailable
-#endif
         }
     }
 }

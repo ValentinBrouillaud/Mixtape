@@ -37,7 +37,9 @@ private struct WidgetArtwork: View {
                    kCGImageSourceCreateThumbnailWithTransform: true,
                    kCGImageSourceThumbnailMaxPixelSize: Int(size * 3),
                ] as CFDictionary) {
-                Image(decorative: image, scale: 1).resizable().scaledToFill()
+                Image(decorative: image, scale: 1).resizable()
+                    .widgetAccentedRenderingMode(.fullColor)
+                    .scaledToFill()
             } else {
                 Color.primary.opacity(0.07).overlay {
                     Image(systemName: symbol).font(.system(size: size * 0.34, weight: .light))
@@ -68,20 +70,35 @@ private struct WidgetTrackCaption: View {
     }
 }
 
+/// Kept independent of WidgetKit's read-only rendering environment so the
+/// actual control's contrast can also be inspected in native layout previews.
+struct WidgetPlaybackControlLabel: View {
+    let isPlaying: Bool
+    let usesMonochrome: Bool
+
+    var body: some View {
+        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+            .font(.system(size: 14, weight: .bold))
+            .foregroundStyle(usesMonochrome ? Color.primary : Color.white)
+            .frame(width: 32, height: 32)
+            .background {
+                Circle().fill(usesMonochrome ? Color.primary.opacity(0.16) : WidgetStyle.red)
+            }
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+    }
+}
+
 private struct WidgetPlaybackButton: View {
+    @Environment(\.widgetRenderingMode) private var renderingMode
     let snapshot: MixtapeWidgetSnapshot
     var playlistID: String? = nil
     private var song: MixtapeWidgetSong? { snapshot.currentSong ?? snapshot.recentSongs.first }
     var body: some View {
         Button(intent: MixtapeWidgetPlaybackIntent(shouldPlay: !snapshot.isPlaying,
             videoID: song?.videoId, playlistID: playlistID)) {
-            Image(systemName: snapshot.isPlaying ? "pause.fill" : "play.fill")
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 32, height: 32)
-                .background(WidgetStyle.red, in: Circle())
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+            WidgetPlaybackControlLabel(isPlaying: snapshot.isPlaying,
+                usesMonochrome: renderingMode != .fullColor)
         }
         .buttonStyle(.plain)
         .disabled(song == nil && playlistID == nil)

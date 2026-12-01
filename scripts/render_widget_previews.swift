@@ -62,6 +62,21 @@ enum WidgetPreviewRenderer {
             .padding(24).background(Color(white: scheme == .dark ? 0.025 : 0.92))
             .environment(\.colorScheme, scheme)
             try render(overview, to: output.appendingPathComponent("widget-overview-\(label).png"))
+            // Exercise the production label's monochrome contrast without
+            // assigning WidgetKit's read-only widgetRenderingMode environment.
+            let monochromeControls = VStack(alignment: .leading, spacing: 12) {
+                Text("Contraste monochrome · Lecture / Pause")
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                HStack(spacing: 20) {
+                    WidgetPlaybackControlLabel(isPlaying: false, usesMonochrome: true)
+                    WidgetPlaybackControlLabel(isPlaying: true, usesMonochrome: true)
+                }
+            }
+            .padding(20)
+            .background(MixtapePalette.background(scheme), in: RoundedRectangle(cornerRadius: 18))
+            .environment(\.colorScheme, scheme)
+            try render(monochromeControls,
+                to: output.appendingPathComponent("widget-monochrome-controls-\(label).png"))
             let app = home(covers: covers, titles: titles).environment(\.colorScheme, scheme)
             let player = fullPlayer(image: covers[0]).environment(\.colorScheme, scheme).frame(width: 390, height: 760)
             try render(app, to: output.appendingPathComponent("app-home-\(label).png"))
@@ -72,7 +87,7 @@ enum WidgetPreviewRenderer {
                 .background(Color(white: scheme == .dark ? 0.025 : 0.92)),
                 to: output.appendingPathComponent("app-overview-\(label).png"))
         }
-        print("Rendered 24 light/dark app and widget layout previews using demo metadata.")
+        print("Rendered 26 light/dark app and widget layout previews using demo metadata, including monochrome playback-control contrast.")
     }
 
     private static func art(_ image: CGImage) -> some View {

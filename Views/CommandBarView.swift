@@ -15,6 +15,7 @@ struct CommandBarView: View {
 
     /// Binding to control visibility (used for dismiss).
     @Binding var isPresented: Bool
+    var onSearch: ((String) -> Void)? = nil
 
     /// The user's input text.
     @State private var inputText = ""
@@ -85,13 +86,14 @@ struct CommandBarView: View {
             } else if let result = resultMessage {
                 self.resultView(result)
             } else {
-                self.suggestionsView
+                self.suggestionsView.disabled(isProcessing)
             }
         }
-        .frame(width: 500)
+        .frame(maxWidth: 500)
         .background(.regularMaterial)
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .shadow(color: .black.opacity(0.2), radius: 20, y: 10)
+        .padding(.horizontal, 16)
         .onAppear {
             self.isInputFocused = true
         }
@@ -144,6 +146,17 @@ struct CommandBarView: View {
                 .font(.caption)
                 .foregroundStyle(.tertiary)
 
+            ScrollView(.horizontal, showsIndicators: false) {
+                suggestionRows
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var suggestionRows: some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 SuggestionChip(text: "Play something chill") {
                     self.executeSuggestion("Play something chill")
@@ -172,8 +185,6 @@ struct CommandBarView: View {
                 }
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: - Actions
@@ -235,7 +246,7 @@ struct CommandBarView: View {
 
     private func processCommand() async {
         let query = self.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return }
+        guard !query.isEmpty, !isProcessing else { return }
 
         self.isProcessing = true
         self.errorMessage = nil
@@ -244,7 +255,7 @@ struct CommandBarView: View {
         self.logger.info("Processing command: \(query)")
 
         guard FoundationModelsService.shared.isAvailable else {
-            self.errorMessage = "Apple Intelligence is not available"
+            self.errorMessage = "Apple Intelligence est indisponible. La recherche musicale reste accessible."
             self.isProcessing = false
             return
         }
@@ -292,7 +303,7 @@ struct CommandBarView: View {
     // of FoundationModels' natural-language interpretation.
     private func processCommand() async {
         let query = self.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return }
+        guard !query.isEmpty, !isProcessing else { return }
         self.isProcessing = true
         self.errorMessage = nil
         self.resultMessage = nil
@@ -425,7 +436,7 @@ struct CommandBarView: View {
 
         case .search:
             // Switch to search view with the query
-            self.fallbackToSearch()
+            self.fallbackToSearch(query: searchQuery.isEmpty ? inputText : searchQuery)
         }
 
         // Auto-dismiss after successful action (except search)
@@ -496,9 +507,10 @@ struct CommandBarView: View {
         }
     }
 
-    private func fallbackToSearch() {
-        // Dismiss and trigger search view navigation
-        // This would need to be wired up to the navigation system
+    private func fallbackToSearch(query: String? = nil) {
+        let query = (query ?? inputText).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
+        onSearch?(query)
         self.dismissCommandBar()
     }
 
@@ -689,7 +701,8 @@ struct CommandBarView: View {
     private func matchesSearchTerms(_ title: String, _ terms: [String]) -> Bool {
         let titleLower = title.lowercased()
         return terms.contains { titleLower.contains($0) }
-    }#endif
+    }
+#endif
 
 }
 
