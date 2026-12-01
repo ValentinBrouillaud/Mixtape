@@ -59,7 +59,7 @@ if not choices:
         "reason": "No installed and available iOS 26 runtime; no substitute runtime was used",
     }, indent=2) + "\n")
     raise SystemExit(0)
-runtime = max(choices, key=lambda r: tuple(map(int, r["version"].split("."))))
+runtime = max(choices, key=lambda r: (r["version"] == "26.2", tuple(map(int, r["version"].split(".")))))
 types = json.loads((root / "available-device-types.json").read_text())["devicetypes"]
 preferred = ("iPhone-17-Pro", "iPhone-16-Pro", "iPhone-15-Pro", "iPhone-14-Pro")
 device = next((t["identifier"] for name in preferred for t in types if t["identifier"].endswith("." + name)), None)
@@ -100,6 +100,8 @@ for theme in dark light; do
   capture "ios26-player-$theme" "$theme" --screen player
   capture "ios26-player-reduced-transparency-$theme" "$theme" --screen player --reduce-transparency true
   capture "ios26-player-large-text-$theme" "$theme" --screen player --large-text
+  capture "ios26-queue-large-text-$theme" "$theme" --screen player --large-text --panel queue
+  capture "ios26-lyrics-large-text-$theme" "$theme" --screen player --large-text --panel lyrics
   capture "ios26-home-no-track-$theme" "$theme" --screen home --no-track
 done
 
@@ -109,15 +111,15 @@ import hashlib, json, subprocess, sys
 output, repo = map(Path, sys.argv[1:])
 selected = json.loads((output / "selected-runtime.json").read_text())
 images = sorted(output.glob("ios26-*.png"))
-if len(images) != 10:
-    raise RuntimeError("Expected ten native iOS 26 fixture screenshots")
+if len(images) != 14:
+    raise RuntimeError("Expected fourteen native iOS 26 fixture screenshots")
 report = {
     "status": "captured", "fixtureCompiled": True,
     "sourceCommit": subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip(),
     "runtime": selected, "nativeUIKitScreenshotsCaptured": True,
     "physicalIPhone": False, "fullMixtapeAppExecuted": False,
     "usesProductionSharedLayouts": True, "demonstrationMetadata": True,
-    "accessibilityScenarios": "SwiftUI environment overrides in fixture; global UIKit preferences were not changed",
+    "accessibilityScenarios": "Private preview override exercises the shared reduced-transparency fallback; global UIKit accessibility preferences were not changed",
     "screenshots": [{"name": p.name, "sha256": hashlib.sha256(p.read_bytes()).hexdigest()} for p in images],
 }
 (output / "capture-report.json").write_text(json.dumps(report, indent=2) + "\n")

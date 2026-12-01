@@ -1,5 +1,18 @@
 import SwiftUI
 
+private struct MixtapePreviewReduceTransparencyKey: EnvironmentKey {
+    nonisolated static let defaultValue: Bool = false
+}
+
+extension EnvironmentValues {
+    /// Fixture-only request to exercise the opaque presentation. A false value
+    /// never overrides the user's actual Reduce Transparency setting.
+    var mixtapePreviewReduceTransparency: Bool {
+        get { self[MixtapePreviewReduceTransparencyKey.self] }
+        set { self[MixtapePreviewReduceTransparencyKey.self] = newValue }
+    }
+}
+
 enum MixtapeMainTab: String, CaseIterable, Identifiable {
     case home, discovery, library, search
     var id: String { rawValue }
@@ -167,6 +180,7 @@ struct MixtapeFullPlayerLayout<Artwork: View, Info: View, Progress: View, Contro
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.mixtapePreviewReduceTransparency) private var previewReduceTransparency
     let sourceTitle: String
     let showsPanel: Bool
     let onDismiss: () -> Void
@@ -183,7 +197,10 @@ struct MixtapeFullPlayerLayout<Artwork: View, Info: View, Progress: View, Contro
             let size = max(120, min(min(proxy.size.width, 520) - 48, proxy.size.height - (compact ? 415 : 475)))
             Group {
                 if typeSize.isAccessibilitySize || proxy.size.height < 530 {
-                    ScrollView { content(size: size, compact: compact) }
+                    ScrollView {
+                        content(size: size, compact: compact,
+                            panelHeight: max(240, min(420, proxy.size.height * 0.52)))
+                    }
                 } else {
                     content(size: size, compact: compact)
                 }
@@ -193,7 +210,7 @@ struct MixtapeFullPlayerLayout<Artwork: View, Info: View, Progress: View, Contro
         }
         .background {
             MixtapeImmersiveBackground(emphasized: true)
-            if !reduceTransparency {
+            if !(reduceTransparency || previewReduceTransparency) {
                 GeometryReader { proxy in
                     artwork()
                         .frame(width: proxy.size.width, height: proxy.size.height)
@@ -209,7 +226,7 @@ struct MixtapeFullPlayerLayout<Artwork: View, Info: View, Progress: View, Contro
         .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.9), value: showsPanel)
     }
 
-    private func content(size: CGFloat, compact: Bool) -> some View {
+    private func content(size: CGFloat, compact: Bool, panelHeight: CGFloat? = nil) -> some View {
         VStack(spacing: 0) {
             HStack {
                 Button(action: onDismiss) {
@@ -235,9 +252,17 @@ struct MixtapeFullPlayerLayout<Artwork: View, Info: View, Progress: View, Contro
                 .padding(12)
                 .mixtapeGlassSurface(cornerRadius: 24)
                 .padding(.top, 12)
-                panel().frame(maxHeight: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .padding(.top, 12)
+                Group {
+                    if let panelHeight {
+                        // List needs a finite viewport inside the outer
+                        // accessibility/compact ScrollView.
+                        panel().frame(height: panelHeight)
+                    } else {
+                        panel().frame(maxHeight: .infinity)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .padding(.top, 12)
             } else {
                 artwork().frame(width: size, height: size)
                     .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -280,12 +305,13 @@ struct MixtapeFullPlayerLayout<Artwork: View, Info: View, Progress: View, Contro
 struct MixtapeImmersiveBackground: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.mixtapePreviewReduceTransparency) private var previewReduceTransparency
     var emphasized: Bool = false
 
     var body: some View {
         ZStack {
             MixtapePalette.background(scheme)
-            if !reduceTransparency {
+            if !(reduceTransparency || previewReduceTransparency) {
                 RadialGradient(colors: [MixtapePalette.atmosphereAccent(scheme).opacity(emphasized ? 1 : 0.6), .clear],
                     center: .topLeading, startRadius: 0, endRadius: emphasized ? 720 : 540)
                 RadialGradient(colors: [MixtapePalette.atmosphereSecondary(scheme).opacity(emphasized ? 1 : 0.65), .clear],
@@ -321,6 +347,7 @@ extension View {
 private struct MixtapeGlassSurface: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.mixtapePreviewReduceTransparency) private var previewReduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     let cornerRadius: CGFloat
@@ -329,7 +356,7 @@ private struct MixtapeGlassSurface: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if reduceTransparency || contrast == .increased {
+        if reduceTransparency || previewReduceTransparency || contrast == .increased {
             content
                 .background(MixtapePalette.surface(scheme), in: shape)
                 .overlay { shape.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.4 : 0.14), lineWidth: 1) }

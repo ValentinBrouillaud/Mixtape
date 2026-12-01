@@ -13,7 +13,7 @@ struct MixtapeGlassPreviewApp: App {
         WindowGroup {
             GlassPreviewRoot(options: options)
                 .preferredColorScheme(options.isDark ? .dark : .light)
-                .environment(\.accessibilityReduceTransparency, options.reduceTransparency)
+                .environment(\.mixtapePreviewReduceTransparency, options.reduceTransparency)
                 .environment(\.dynamicTypeSize, options.largeText ? .accessibility2 : .large)
         }
     }
@@ -25,6 +25,7 @@ private struct GlassPreviewOptions {
     let reduceTransparency: Bool
     let largeText: Bool
     let hasTrack: Bool
+    let panel: GlassPreviewPanel?
 
     init(arguments: [String]) {
         func value(after option: String) -> String? {
@@ -41,6 +42,11 @@ private struct GlassPreviewOptions {
         }
         largeText = arguments.contains("--large-text")
         hasTrack = !arguments.contains("--no-track")
+        switch value(after: "--panel") {
+        case "queue": panel = .queue
+        case "lyrics": panel = .lyrics
+        default: panel = nil
+        }
     }
 }
 
@@ -79,6 +85,7 @@ private struct GlassPreviewRoot: View {
         self.options = options
         _selectedTab = State(initialValue: GlassPreviewTab(screen: options.screen))
         _hasTrack = State(initialValue: options.hasTrack)
+        _panel = State(initialValue: options.panel)
     }
 
     var body: some View {
@@ -108,7 +115,7 @@ private struct GlassPreviewRoot: View {
         .fullScreenCover(isPresented: $showPlayer) {
             fullPlayer
                 .preferredColorScheme(options.isDark ? .dark : .light)
-                .environment(\.accessibilityReduceTransparency, options.reduceTransparency)
+                .environment(\.mixtapePreviewReduceTransparency, options.reduceTransparency)
                 .environment(\.dynamicTypeSize, options.largeText ? .accessibility2 : .large)
         }
         .task {
@@ -288,13 +295,19 @@ private struct GlassPreviewRoot: View {
                 actionButton("repeat", label: "Répétition", selected: repeatEnabled) { repeatEnabled.toggle() }
             }
         } panel: {
-            ScrollView {
-                if panel == .queue {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("À suivre").font(.headline)
-                        ForEach(titles.indices, id: \.self) { trackRow(index: $0) }
-                    }.padding(16)
-                } else {
+            if panel == .queue {
+                List {
+                    Section("À suivre") {
+                        ForEach(0..<12, id: \.self) { index in
+                            trackRow(index: index % titles.count)
+                                .listRowBackground(Color.clear)
+                        }
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+            } else {
+                ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         Text("La nuit nous emporte").foregroundStyle(MixtapePalette.accent)
                         Text("Les lumières défilent")

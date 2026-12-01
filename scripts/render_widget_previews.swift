@@ -86,7 +86,7 @@ enum WidgetPreviewRenderer {
                 to: output.appendingPathComponent("app-player-compact-\(label).png"))
             try render(fullPlayer(image: covers[0])
                 .environment(\.colorScheme, scheme)
-                .environment(\.accessibilityReduceTransparency, true)
+                .environment(\.mixtapePreviewReduceTransparency, true)
                 .frame(width: 390, height: 760),
                 to: output.appendingPathComponent("app-player-reduced-transparency-\(label).png"))
             try render(fullPlayer(image: covers[0])
@@ -113,6 +113,7 @@ enum WidgetPreviewRenderer {
             "usesProductionMiniAndFullPlayerLayouts": true,
             "homeIsDemonstrationComposition": true,
             "additionalChecks": ["reduced-transparency", "accessibility-text-size", "floating-glass-mini-player"],
+            "reduceTransparencyOverride": "Private Mixtape shared-layout preview environment; global UIKit accessibility preferences are unchanged.",
             "scope": "AppKit previews cover shared layouts and widget content; native iOS navigation and Liquid Glass composition require separate device or simulator validation."
         ]
         try JSONSerialization.data(withJSONObject: provenance, options: [.prettyPrinted, .sortedKeys])
