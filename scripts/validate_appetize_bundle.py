@@ -142,6 +142,9 @@ def inspect(path: Path, *, universal: bool = False) -> dict:
         with zipfile.ZipFile(path) as archive:
             if archive.testzip() is not None:
                 raise ValueError("ZIP CRC check failed")
+            roots = [entry for entry in archive.infolist() if entry.filename == "Mixtape.app/"]
+            if len(roots) != 1 or not roots[0].is_dir():
+                raise ValueError("The upload ZIP needs an explicit Mixtape.app/ directory entry for app discovery")
             for entry in archive.infolist():
                 if entry.is_dir():
                     continue

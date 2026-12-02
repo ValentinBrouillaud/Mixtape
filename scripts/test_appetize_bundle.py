@@ -1,10 +1,13 @@
 """Guard against confusing an ARM64 iPhone binary with an ARM64 simulator build."""
 import copy
+from pathlib import Path
 import plistlib
 import struct
+import tempfile
 import unittest
+import zipfile
 
-from validate_appetize_bundle import macho, validate
+from validate_appetize_bundle import inspect, macho, validate
 
 
 def binary(platform=7, minimum=26 << 16):
@@ -39,6 +42,42 @@ def universal(arm=None, intel=None):
 
 
 class AppetizeTests(unittest.TestCase):
+    def test_file_only_zip_is_rejected_despite_valid_simulator_contents(self):
+        files, modes = fixture()
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'upload.zip'
+            with zipfile.ZipFile(path, 'w') as archive:
+                for name, data in files.items():
+                    entry = zipfile.ZipInfo(name)
+                    entry.external_attr = modes[name] << 16
+                    archive.writestr(entry, data)
+            with self.assertRaisesRegex(ValueError, 'explicit Mixtape.app/'):
+                inspect(path)
+
+    def test_recursive_zip_preserves_discoverable_app_directory(self):
+        files, modes = fixture()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name, data in files.items():
+                item = root / name
+                item.parent.mkdir(parents=True, exist_ok=True)
+                item.write_bytes(data)
+            # Set fixture executable bits in the ZIP even on Windows, where
+            # chmod cannot supply Unix executable permissions.
+            path = root / 'upload.zip'
+            app = root / 'Mixtape.app'
+            with zipfile.ZipFile(path, 'w') as archive:
+                archive.write(app, app.name)
+                for item in sorted(app.rglob('*')):
+                    name = item.relative_to(root).as_posix()
+                    if item.is_dir():
+                        archive.write(item, name)
+                    else:
+                        entry = zipfile.ZipInfo(name)
+                        entry.external_attr = modes[name] << 16
+                        archive.writestr(entry, item.read_bytes())
+            self.assertEqual(len(inspect(path)['binaries']), 3)
+
     def test_arm64_simulator_is_accepted(self):
         self.assertEqual(macho(binary())['platform'], 7)
 

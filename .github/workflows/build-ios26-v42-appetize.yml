@@ -126,9 +126,9 @@ jobs:
           from pathlib import Path
           app = Path(os.environ['APP'])
           with zipfile.ZipFile(os.environ['APPETIZE_ZIP'], 'w', compression=zipfile.ZIP_DEFLATED) as z:
+              z.write(app, app.name)
               for p in sorted(app.rglob('*')):
-                  if p.is_file():
-                      z.write(p, p.relative_to(app.parent).as_posix())
+                  z.write(p, p.relative_to(app.parent).as_posix())
           PY
           python3 scripts/validate_appetize_bundle.py "$APPETIZE_ZIP" --universal --report "$LOG_DIR/upload-zip-validation.json"
           shasum -a 256 "$APPETIZE_ZIP" > "$LOG_DIR/appetize-zip-sha256.txt"
