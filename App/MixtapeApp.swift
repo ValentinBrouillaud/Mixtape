@@ -50,9 +50,16 @@ struct MixtapeApp: App {
                 .tint(MixtapePalette.accent)
                 .task {
                     refreshWidgetData()
+#if os(iOS)
+                    MixtapeRenewalController.shared.reload()
+#endif
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active { refreshWidgetData() }
+#if os(iOS)
+                    if phase == .active { MixtapeRenewalController.shared.reload() }
+                    if phase == .background { MixtapeRenewalController.shared.didEnterBackground() }
+#endif
                 }
                 .onChange(of: appearanceRaw) { _, _ in refreshWidgetData() }
                 .onOpenURL { url in

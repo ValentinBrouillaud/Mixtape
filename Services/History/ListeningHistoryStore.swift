@@ -99,6 +99,22 @@ final class ListeningHistoryStore {
         )
     }
 
+    /// Ordered, throwing write barrier before a self-reinstallation can end
+    /// this process. A disk-write failure prevents requesting installation.
+    func persistForRenewal() async throws {
+        guard let fileURL else { return }
+        let data = try JSONEncoder().encode(entries)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            writeQueue.async {
+                do {
+                    try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try data.write(to: fileURL, options: .atomic)
+                    continuation.resume()
+                } catch { continuation.resume(throwing: error) }
+            }
+        }
+    }
+
     private func save() {
         HistoryArtworkCache.shared.retain(entries: entries)
         WidgetSnapshotBridge.shared.updateHistory(entries)

@@ -36,6 +36,15 @@ struct SettingsView: View {
                     Text("Appearance", tableName: "MixtapeTheme")
                 }
                 // MARK: - General Section
+#if os(iOS)
+                Section("Installation") {
+                    NavigationLink {
+                        RenewalSettingsView()
+                    } label: {
+                        Label("Renouvellement de signature", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                }
+#endif
                 Section("Bibliothèque et sauvegarde") {
                     NavigationLink {
                         MixtapeBackupSettingsView()

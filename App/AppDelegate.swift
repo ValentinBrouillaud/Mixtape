@@ -99,6 +99,11 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
 @MainActor
 final class AppDelegate: NSObject, UIApplicationDelegate {
 
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        MixtapeRenewalController.registerBackgroundTask()
+        return true
+    }
+
     /// Stored completion handler for background URL session events.
     var backgroundSessionCompletionHandler: (() -> Void)?
 

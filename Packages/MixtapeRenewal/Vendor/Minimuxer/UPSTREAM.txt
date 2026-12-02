@@ -1,0 +1,20 @@
+Upstream: https://github.com/SideStore/minimuxer
+Revision: 12be70dc2627307a16bfd2dc7a009080d5bec909
+License: GNU Affero General Public License version 3 (full text in LICENSE).
+
+Mixtape local changes:
+- Include Sources, Common and DeviceGateway, omitting development artifacts.
+- Remove the upstream test target whose sources are not vendored.
+- Make Swift debugLog and verboseLog no-ops; never evaluate diagnostic text.
+- Disable IDevice console/file logging and libimobiledevice/RPPairing logging,
+  including Debug builds. There is no user-facing verbose logging option.
+- Pin RemotePairingKit to e3f70d16c0c551540a533a39d540e78e5b0a60a8 instead of main.
+
+Binary dependencies are upstream release artifacts with package checksums:
+EMProxy v0.9.3
+IDevice v0.1.68-ss-3e55c84
+libimobiledevice 1.4.0-ss-0f88f7b
+
+IDevice and EMProxy currently ship arm64 device and arm64 Simulator slices;
+they do not ship x86_64 Simulator slices. An Intel runner can cross-compile
+for an arm64 iPhone, but cannot execute this engine in an Intel Simulator.

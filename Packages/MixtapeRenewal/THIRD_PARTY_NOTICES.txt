@@ -1,0 +1,26 @@
+Mixtape integrated renewal prototype
+
+The original Mixtape source retains its existing license. The signing and
+installation components below retain their respective licenses; the combined
+prototype must not be described as containing only MIT-licensed components.
+
+SideSign: https://github.com/SideStore/SideSign
+Revision: 752d1ef602aa792a432ffa1e71646dc1ecf7363c
+License: GPL-3.0; full text in Vendor/SideSign/LICENSE.
+Downstream changes: unused CLI/test targets removed; sensitive logging disabled.
+AnisetteKit is included as a local source dependency with its LICENSE preserved.
+Only its remote HTTPS provider is used; downloaded ODA binaries are not loaded.
+
+Minimuxer: https://github.com/SideStore/minimuxer
+Revision: 12be70dc2627307a16bfd2dc7a009080d5bec909
+License: AGPL-3.0; full text in Vendor/Minimuxer/LICENSE.
+Downstream changes: unused test target removed; sensitive logging disabled,
+including native IDevice logger. Local Common and DeviceGateway packages included.
+
+Their Swift package manifests identify the remaining source dependencies and
+checksummed binary releases (EMProxy, IDevice, libimobiledevice, Unicorn,
+RemotePairingKit, CodeSignKit, GSACryptoKit, libdeflate and swift-crypto).
+The resolved dependency versions are retained with each build's diagnostics.
+
+No account credentials, pairing records, developer keys or device profiles
+are included in the repository or the distributed prototype.
