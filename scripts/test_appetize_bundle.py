@@ -27,6 +27,17 @@ def fixture():
     return files, {name: 0o100755 for name in files}
 
 
+def universal(arm=None, intel=None):
+    arm = binary() if arm is None else arm
+    intel = bytearray(binary()) if intel is None else bytearray(intel)
+    struct.pack_into('<II', intel, 4, 0x01000007, 3)
+    first, second = 64, 64 + len(arm)
+    header = struct.pack('>II', 0xCAFEBABE, 2)
+    header += struct.pack('>5I', 0x0100000C, 0, first, len(arm), 0)
+    header += struct.pack('>5I', 0x01000007, 3, second, len(intel), 0)
+    return header.ljust(first, b'\0') + arm + bytes(intel)
+
+
 class AppetizeTests(unittest.TestCase):
     def test_arm64_simulator_is_accepted(self):
         self.assertEqual(macho(binary())['platform'], 7)
@@ -68,6 +79,23 @@ class AppetizeTests(unittest.TestCase):
         files[p] = plistlib.dumps(info)
         with self.assertRaisesRegex(ValueError, 'Simulator bundle metadata'):
             validate(files, modes)
+
+    def test_universal_simulator_is_accepted(self):
+        self.assertEqual(macho(universal())['architectures'], ['arm64', 'x86_64'])
+
+    def test_device_slice_cannot_hide_inside_universal_simulator(self):
+        with self.assertRaisesRegex(ValueError, 'platform 7'):
+            macho(universal(arm=binary(platform=2)))
+
+    def test_universal_package_requires_both_architectures(self):
+        files, modes = fixture()
+        with self.assertRaisesRegex(ValueError, 'required simulator architecture'):
+            validate(files, modes, universal=True)
+
+    def test_legacy_intel_simulator_is_recognized_from_its_cpu(self):
+        intel = struct.pack('<8I', 0xFEEDFACF, 0x01000007, 3, 6, 1, 16, 0, 0)
+        intel += struct.pack('<4I', 0x25, 16, 9 << 16, 14 << 16)
+        self.assertEqual(macho(intel)['platform'], 7)
 
 
 if __name__ == '__main__':
