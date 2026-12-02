@@ -12,6 +12,7 @@ let package = Package(
         .package(path: "../RenewalCore"),
         .package(path: "Vendor/SideSign"),
         .package(path: "Vendor/Minimuxer"),
+        .package(path: "Vendor/Minimuxer/Common"),
     ],
     targets: [
         .target(name: "RenewalApple", dependencies: [
@@ -21,6 +22,7 @@ let package = Package(
         .target(name: "RenewalDevice", dependencies: [
             .product(name: "RenewalCore", package: "RenewalCore"),
             .product(name: "Minimuxer", package: "Minimuxer"),
+            .product(name: "MinimuxerCommon", package: "Common"),
         ]),
     ]
 )

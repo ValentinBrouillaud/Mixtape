@@ -23,6 +23,7 @@ jobs:
           set -euo pipefail
           sudo xcode-select --switch /Applications/Xcode_26.2.app/Contents/Developer
           swift test --package-path Packages/RenewalCore
+          python3 -m unittest discover -s Tools/renewal -p 'test_*.py'
 
   build:
     needs: policy-tests
@@ -33,6 +34,13 @@ jobs:
       LOG_DIR: ${{ github.workspace }}/build-integrated-renewal/logs
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            build-integrated-renewal/SourcePackages
+            build-integrated-renewal/DerivedData
+          key: renewal-xcode26-2-${{ runner.arch }}-${{ github.run_id }}
+          restore-keys: renewal-xcode26-2-${{ runner.arch }}-
       - name: Select Xcode 26.2
         run: |
           set -euo pipefail
@@ -91,3 +99,10 @@ jobs:
           name: Mixtape-integrated-renewal-diagnostics
           path: build-integrated-renewal/logs/
           retention-days: 14
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: |
+            build-integrated-renewal/SourcePackages
+            build-integrated-renewal/DerivedData
+          key: renewal-xcode26-2-${{ runner.arch }}-${{ github.run_id }}

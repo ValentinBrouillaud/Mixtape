@@ -78,7 +78,7 @@ public struct AppBundleSigner: CodeSignerAPI, Sendable {
             for p in profiles where p.bundleIdentifier == app.bundleIdentifier {
                 return p
             }
-            return profiles.first
+            return nil // Mixtape: never sign an extension with another bundle's profile.
         }
 
         var entitlementsByURL: [URL: String] = [:]
@@ -99,20 +99,16 @@ public struct AppBundleSigner: CodeSignerAPI, Sendable {
 
             for (key, _) in filteredEntitlements {
                 if let applicationValue = applicationEntitlements[key] {
-                    if key == "keychain-access-groups" {
+                    if key == "keychain-access-groups" || key == "com.apple.security.application-groups" {
                         guard let groups = applicationValue as? [String] else {
                             verboseLog("[SideSign] The app's keychain-access-groups entitlement is not an array of strings.")
                             continue
                         }
 
-                        filteredEntitlements[key] = try groups.map { group in
-                            guard let separator = group.firstIndex(of: ".") else {
-                                debugLog("[SideSign] The keychain access group does not contain a Team ID prefix")
-                                verboseLog("[SideSign] Group: '\(group)'")
-                                throw SignerError.invalidApp(cause: "The keychain access group '\(group)' does not contain a Team ID prefix.")
-                            }
-                            return matchedProfile.teamIdentifier + group[separator...]
-                        }
+                        // This downstream engine renews the SAME identity.
+                        // Keep the installed groups, including legacy App ID
+                        // prefixes that may differ from the current Team ID.
+                        filteredEntitlements[key] = groups
                     }
                 } else if key != "application-identifier"               &&
                           key != "com.apple.developer.team-identifier"  &&

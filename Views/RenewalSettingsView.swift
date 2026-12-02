@@ -39,13 +39,14 @@ struct RenewalSettingsView: View {
                     Button("Effacer la tentative non confirmée") { controller.clearUnconfirmedAttempt() }
                         .disabled(controller.isBusy)
                 }
+                ShareLink("Partager le diagnostic", item: controller.diagnostic)
             }
 
             Section {
                 LabeledContent("Jumelage", value: controller.hasPairing ? "Importé" : "À configurer")
                 Button("Importer le fichier de jumelage") { importing = true }
                     .disabled(controller.isBusy || controller.awaitsHomeScreen)
-                Link("Préparer le jumelage sur un ordinateur", destination: URL(string: "https://docs.sidestore.io/docs/advanced/pairing-file")!)
+                Link("Préparer le jumelage sur un ordinateur", destination: URL(string: "https://github.com/ValentinBrouillaud/Mixtape/blob/codex/integrated-refresh-prototype/Tools/renewal/INSTALLATION.txt")!)
                 Link("Configurer LocalDevVPN", destination: URL(string: "https://docs.sidestore.io/docs/installation/prerequisites.html")!)
                 Button("Tester la connexion à cet iPhone") {
                     Task { await controller.testConnection() }
@@ -55,6 +56,11 @@ struct RenewalSettingsView: View {
 
             Section {
                 if controller.hasSession { Label("Session Apple enregistrée", systemImage: "checkmark.circle") }
+                if let expiration = controller.sessionExpiresAt {
+                    LabeledContent("Session valide jusqu’au") {
+                        Text(expiration, format: .dateTime.day().month().hour().minute())
+                    }
+                }
                 TextField("Compte Apple", text: $appleID)
                     .textContentType(.username).keyboardType(.emailAddress)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -63,16 +69,20 @@ struct RenewalSettingsView: View {
                     let submittedPassword = password
                     password = ""
                     Task { await controller.login(appleID: appleID, password: submittedPassword) }
-                }.disabled(appleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty || controller.isBusy)
+                }.disabled(appleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty || controller.isBusy || controller.awaitsHomeScreen)
+                if controller.hasSession {
+                    Button("Effacer la session Apple", role: .destructive) { controller.signOutApple() }
+                        .disabled(controller.isBusy || controller.awaitsHomeScreen)
+                }
                 DisclosureGroup("Connexion avancée") {
                     TextField("Serveur d’assistance HTTPS", text: $controller.anisetteServer)
                         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .disabled(controller.isBusy)
+                        .disabled(controller.isBusy || controller.awaitsHomeScreen)
                     Text("Le serveur d’assistance fournit les données nécessaires à l’authentification Apple. Le mot de passe n’est pas mémorisé par Mixtape ; la session et la clé de signature sont conservées dans le trousseau de cet iPhone.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             } header: { Text("2. Compte de signature") }
-            footer: { Text("Utilise le même compte Apple que celui employé pour installer Mixtape avec Sideloadly.") }
+            footer: { Text("Utilise le même compte Apple que celui employé pour installer Mixtape avec Sideloadly. Apple peut demander une nouvelle connexion si la session expire ; son échéance est affichée lorsqu’elle est fournie.") }
 
             Section {
                 Button("Renouveler maintenant") {
@@ -84,7 +94,8 @@ struct RenewalSettingsView: View {
                 Toggle("Renouvellement automatique", isOn: Binding(
                     get: { controller.automaticEnabled }, set: { controller.setAutomatic($0) }
                 ))
-                .disabled(controller.lastVerified == nil || controller.isBusy)
+                .disabled(controller.isBusy || (!controller.automaticEnabled &&
+                    (controller.lastVerified == nil || !controller.hasSession || controller.sessionExpired)))
             } header: { Text("3. Renouvellement") }
             footer: {
                 Text("La réinstallation peut fermer Mixtape. Mets la lecture en pause et attends la fin des téléchargements. Après préparation, reviens à l’écran d’accueil puis rouvre Mixtape pour vérifier le nouveau profil. L’automatisation tentera ensuite un renouvellement dans les trois jours précédant l’expiration, selon le temps accordé par iOS.")

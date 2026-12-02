@@ -30,6 +30,48 @@ public enum RenewalSafetyError: Error, Codable, Equatable, Sendable {
 }
 
 public enum RenewalSafety {
+    /// Provisioning profiles may authorize a terminal wildcard while the
+    /// executable uses a narrower group. Never treat a partial-name wildcard
+    /// or a substring match as authority for another entitlement.
+    public static func groupsAuthorized(_ required: [String], by allowed: [String]) -> Bool {
+        required.allSatisfy { group in
+            allowed.contains { grant in
+                grant == group || (grant.hasSuffix(".*") && group.hasPrefix(String(grant.dropLast())))
+            }
+        }
+    }
+
+    /// Compare entitlements read from the actual executable signatures, not
+    /// merely the larger allowance advertised by provisioning profiles.
+    public static func validateSignedRights(current: [RenewalIdentity], candidate: [RenewalIdentity]) throws {
+        var old: [String: RenewalIdentity] = [:]
+        var new: [String: RenewalIdentity] = [:]
+        for value in current {
+            guard old.updateValue(value, forKey: value.bundleIdentifier) == nil else {
+                throw RenewalSafetyError.duplicateBundleIdentifier(value.bundleIdentifier)
+            }
+        }
+        for value in candidate {
+            guard new.updateValue(value, forKey: value.bundleIdentifier) == nil else {
+                throw RenewalSafetyError.duplicateBundleIdentifier(value.bundleIdentifier)
+            }
+        }
+        guard !old.isEmpty, Set(old.keys) == Set(new.keys) else { throw RenewalSafetyError.extensionSetChanged }
+        for (id, previous) in old {
+            let proposed = new[id]!
+            guard previous.teamIdentifier == proposed.teamIdentifier else { throw RenewalSafetyError.teamChanged(id) }
+            guard previous.applicationIdentifierPrefix == proposed.applicationIdentifierPrefix else {
+                throw RenewalSafetyError.applicationIdentifierPrefixChanged(id)
+            }
+            guard Set(previous.keychainGroups).isSubset(of: Set(proposed.keychainGroups)) else {
+                throw RenewalSafetyError.keychainGroupRemoved(id)
+            }
+            guard Set(previous.appGroups).isSubset(of: Set(proposed.appGroups)) else {
+                throw RenewalSafetyError.appGroupRemoved(id)
+            }
+        }
+    }
+
     /// Validates metadata before signing or installing. Never changes bundle
     /// IDs, deletes the installed app, revokes certificates or grants rights.
     public static func validate(current: RenewalInstallation, candidate: RenewalInstallation,

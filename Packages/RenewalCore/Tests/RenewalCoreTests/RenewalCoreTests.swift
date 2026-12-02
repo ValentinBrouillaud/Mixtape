@@ -121,3 +121,49 @@ private func installation(renewed: Bool = false) -> RenewalInstallation {
         == .wait(until: now.addingTimeInterval(4 * 86400)))
     #expect(RenewalSchedule.decision(for: installation(), now: now.addingTimeInterval(3 * 86400), activity: idle) == .blocked(.expired))
 }
+
+@Test func signatureRightsMayNotLoseSharedGroupsDespiteValidProfileMetadata() {
+    let old = installation().profiles.map(\.identity)
+    var changed = old
+    changed[0] = profile(appGroups: []).identity
+    #expect(throws: RenewalSafetyError.appGroupRemoved(old[0].bundleIdentifier)) {
+        try RenewalSafety.validateSignedRights(current: old, candidate: changed)
+    }
+}
+
+@Test func legacyKeychainPrefixMustNotBeRewrittenToTeamIdentifier() {
+    let old = RenewalIdentity(bundleIdentifier: "com.example.mixtape", teamIdentifier: "ABCDEF1234",
+        applicationIdentifierPrefix: "LEGACY1234", keychainGroups: ["LEGACY1234.com.example.mixtape"], appGroups: [])
+    let rewritten = RenewalIdentity(bundleIdentifier: old.bundleIdentifier, teamIdentifier: old.teamIdentifier,
+        applicationIdentifierPrefix: old.applicationIdentifierPrefix,
+        keychainGroups: ["ABCDEF1234.com.example.mixtape"], appGroups: [])
+    #expect(throws: RenewalSafetyError.keychainGroupRemoved(old.bundleIdentifier)) {
+        try RenewalSafety.validateSignedRights(current: [old], candidate: [rewritten])
+    }
+}
+
+@Test func signatureRightsRequireEveryWidgetAndRejectDuplicateBundleClaims() {
+    let rights = installation().profiles.map(\.identity)
+    #expect(throws: RenewalSafetyError.extensionSetChanged) {
+        try RenewalSafety.validateSignedRights(current: rights, candidate: [rights[0]])
+    }
+    #expect(throws: RenewalSafetyError.duplicateBundleIdentifier(rights[0].bundleIdentifier)) {
+        try RenewalSafety.validateSignedRights(current: rights, candidate: rights + [rights[0]])
+    }
+}
+
+@Test func preservesInstalledRightsForBothActualExecutableSignatures() throws {
+    let rights = installation().profiles.map(\.identity)
+    try RenewalSafety.validateSignedRights(current: rights, candidate: Array(rights.reversed()))
+}
+
+@Test func profileWildcardAuthorizesInstalledSpecificKeychainGroup() {
+    #expect(RenewalSafety.groupsAuthorized(["ABCDEF1234.com.example.mixtape"], by: ["ABCDEF1234.*"]))
+    #expect(!RenewalSafety.groupsAuthorized(["OTHER12345.com.example.mixtape"], by: ["ABCDEF1234.*"]))
+}
+
+@Test func groupAuthorizationIsNotSubstringOrPartialWildcardMatching() {
+    #expect(!RenewalSafety.groupsAuthorized(["group.com.example.other"], by: ["group.com.example.mixtape"]))
+    #expect(!RenewalSafety.groupsAuthorized(["group.com.example.mixtape"], by: ["group.com.exam*"]))
+    #expect(!RenewalSafety.groupsAuthorized(["ABCDEF1234.*"], by: ["ABCDEF1234.com.example.mixtape"]))
+}

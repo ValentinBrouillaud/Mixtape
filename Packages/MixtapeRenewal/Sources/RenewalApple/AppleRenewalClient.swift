@@ -14,6 +14,7 @@ public struct AnisetteIdentityState: Codable, Sendable {
 public struct AppleLoginResult: Sendable {
     public let sessionData: Data
     public let anisetteState: AnisetteIdentityState
+    public let expiresAt: Date?
 }
 
 public enum AppleVerificationResponse: Sendable { case code(String), cancel }
@@ -44,7 +45,7 @@ public struct PreparedRenewalMaterials: Sendable {
 public actor AppleRenewalClient {
     public typealias VerificationHandler = @Sendable (AppleVerificationChallenge) async -> AppleVerificationResponse
     public typealias PersistAnisette = @Sendable (AnisetteIdentityState) async throws -> Void
-    private let portal = DeveloperPortal()
+    private let portal = DeveloperPortal(session: URLSession(configuration: .ephemeral))
     private let anisette: AnisetteDataManager
     private var identity: AnisetteIdentityState
     private var auth: AuthSession?
@@ -87,7 +88,8 @@ public actor AppleRenewalClient {
                 }
             )
             auth = result
-            return AppleLoginResult(sessionData: try JSONEncoder().encode(result), anisetteState: identity)
+            return AppleLoginResult(sessionData: try JSONEncoder().encode(result), anisetteState: identity,
+                                    expiresAt: result.session.expirationDate)
         } catch is CancellationError {
             throw RenewalAppleError.cancelled
         } catch {
@@ -107,6 +109,7 @@ public actor AppleRenewalClient {
                         existingPKCS12: Data?, allowCertificateCreation: Bool = false,
                         persistNewPKCS12: @escaping @Sendable (Data) async throws -> Void) async throws -> PreparedRenewalMaterials {
         guard let auth else { throw RenewalAppleError.loginRequired }
+        guard !auth.session.isExpired else { throw RenewalAppleError.loginRequired }
         var session = auth.session
         session.anisetteData = try await freshAnisette()
         let teams: [Team]
@@ -165,7 +168,12 @@ public actor AppleRenewalClient {
             profiles.append(profile)
         }
         let parsed = try zip(current.profiles, profiles).map { old, profile in
-            try Self.metadata(profile, bundleIdentifier: old.identity.bundleIdentifier)
+            let allowance = try Self.metadata(profile, bundleIdentifier: old.identity.bundleIdentifier)
+            try Self.authorize(old.identity, by: allowance.identity)
+            // The plan preserves used entitlements, not every unused allowance
+            // in the old CMS. Receipt verification reads these same real rights.
+            return RenewalProfile(identity: old.identity, identifier: allowance.identifier,
+                expiresAt: allowance.expiresAt, deviceIdentifiers: allowance.deviceIdentifiers)
         }
         guard let main = parsed.first else { throw RenewalAppleError.profileUnavailable }
         let candidate = RenewalInstallation(app: main, extensions: Array(parsed.dropFirst()))
@@ -181,6 +189,7 @@ public actor AppleRenewalClient {
             throw RenewalAppleError.invalidWorkspace
         }
         let actual = try Self.readInstalledProfiles(appURL: installedAppURL)
+        let installedRights = try Self.signedRights(appURL: installedAppURL, installation: actual)
         guard actual == materials.current else { throw RenewalAppleError.identityChanged }
         try RenewalSafety.validate(current: actual, candidate: materials.candidate,
                                    deviceIdentifier: materials.deviceIdentifier, now: Date())
@@ -200,8 +209,11 @@ public actor AppleRenewalClient {
             try await signer.signApp(at: destination, provisioningProfiles: materials.profiles)
             let signed = try Self.readInstalledProfiles(appURL: destination)
             guard signed == materials.candidate else { throw RenewalAppleError.identityChanged }
+            try RenewalSafety.validateSignedRights(current: installedRights,
+                candidate: Self.signedRights(appURL: destination, installation: signed))
             return destination
         } catch let error as RenewalAppleError { throw error }
+        catch let error as RenewalSafetyError { throw error }
         catch { throw RenewalAppleError.signingFailed }
     }
 
@@ -218,12 +230,56 @@ public actor AppleRenewalClient {
         let url = bundleURL.appendingPathComponent("embedded.mobileprovision")
         guard let data = try? Data(contentsOf: url), data.count <= 1024 * 1024,
               let profile = try? ProvisioningProfile(data: data) else { throw RenewalAppleError.profileUnavailable }
-        return try metadata(profile, bundleIdentifier: id)
+        let allowance = try metadata(profile, bundleIdentifier: id)
+        guard let app = AppBundle(fileURL: bundleURL) else { throw RenewalAppleError.profileUnavailable }
+        let rights = app.entitlements
+        guard rights["application-identifier"] as? String == allowance.identity.applicationIdentifierPrefix + "." + id,
+              rights["com.apple.developer.team-identifier"] as? String == allowance.identity.teamIdentifier else {
+            throw RenewalAppleError.identityChanged
+        }
+        let identity = RenewalIdentity(bundleIdentifier: id, teamIdentifier: allowance.identity.teamIdentifier,
+            applicationIdentifierPrefix: allowance.identity.applicationIdentifierPrefix,
+            keychainGroups: rights["keychain-access-groups"] as? [String] ?? [],
+            appGroups: rights["com.apple.security.application-groups"] as? [String] ?? [])
+        try authorize(identity, by: allowance.identity)
+        return RenewalProfile(identity: identity, identifier: allowance.identifier,
+            expiresAt: allowance.expiresAt, deviceIdentifiers: allowance.deviceIdentifiers)
+    }
+
+    private nonisolated static func authorize(_ used: RenewalIdentity, by allowance: RenewalIdentity) throws {
+        guard used.bundleIdentifier == allowance.bundleIdentifier,
+              used.teamIdentifier == allowance.teamIdentifier,
+              used.applicationIdentifierPrefix == allowance.applicationIdentifierPrefix,
+              RenewalSafety.groupsAuthorized(used.keychainGroups, by: allowance.keychainGroups),
+              RenewalSafety.groupsAuthorized(used.appGroups, by: allowance.appGroups) else {
+            throw RenewalAppleError.identityChanged
+        }
+    }
+
+    private nonisolated static func signedRights(appURL: URL, installation: RenewalInstallation) throws -> [RenewalIdentity] {
+        guard let app = AppBundle(fileURL: appURL) else { throw RenewalAppleError.profileUnavailable }
+        let bundles = [app] + Array(app.appExtensions)
+        guard bundles.count == installation.profiles.count else { throw RenewalAppleError.identityChanged }
+        return try installation.profiles.map { profile in
+            let identity = profile.identity
+            guard let bundle = bundles.first(where: { $0.bundleIdentifier == identity.bundleIdentifier }) else {
+                throw RenewalAppleError.identityChanged
+            }
+            let rights = bundle.entitlements
+            guard rights["application-identifier"] as? String == identity.applicationIdentifierPrefix + "." + identity.bundleIdentifier,
+                  rights["com.apple.developer.team-identifier"] as? String == identity.teamIdentifier else {
+                throw RenewalAppleError.identityChanged
+            }
+            return RenewalIdentity(bundleIdentifier: identity.bundleIdentifier, teamIdentifier: identity.teamIdentifier,
+                applicationIdentifierPrefix: identity.applicationIdentifierPrefix,
+                keychainGroups: rights["keychain-access-groups"] as? [String] ?? [],
+                appGroups: rights["com.apple.security.application-groups"] as? [String] ?? [])
+        }
     }
 
     private nonisolated static func metadata(_ profile: ProvisioningProfile, bundleIdentifier: String) throws -> RenewalProfile {
         let allowed = profile.bundleIdentifier
-        guard allowed == bundleIdentifier || (allowed.hasSuffix(".*") && bundleIdentifier.hasPrefix(String(allowed.dropLast()))) else {
+        guard allowed == "*" || allowed == bundleIdentifier || (allowed.hasSuffix(".*") && bundleIdentifier.hasPrefix(String(allowed.dropLast()))) else {
             throw RenewalAppleError.profileDoesNotAuthorizeApp
         }
         guard let appID = profile.entitlements["application-identifier"] as? String,
@@ -234,6 +290,11 @@ public actor AppleRenewalClient {
                                        appGroups: (profile.entitlements["com.apple.security.application-groups"] as? [String]) ?? [])
         return RenewalProfile(identity: identity, identifier: profile.uuid.uuidString, expiresAt: profile.expirationDate,
                               deviceIdentifiers: profile.deviceIDs)
+    }
+
+    public nonisolated static func sessionExpiration(from data: Data) throws -> Date? {
+        guard data.count <= 1024 * 1024 else { throw RenewalAppleError.loginRequired }
+        return try JSONDecoder().decode(AuthSession.self, from: data).session.expirationDate
     }
 
     private func freshAnisette() async throws -> AnisetteData {

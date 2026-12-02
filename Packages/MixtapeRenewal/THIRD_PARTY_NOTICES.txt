@@ -8,7 +8,10 @@ SideSign: https://github.com/SideStore/SideSign
 Revision: 752d1ef602aa792a432ffa1e71646dc1ecf7363c
 License: GPL-3.0; full text in Vendor/SideSign/LICENSE.
 Downstream changes: unused CLI/test targets removed; sensitive logging disabled.
+The signer also requires a matching profile for every bundle and preserves
+installed Keychain/App Group entitlements instead of rewriting their prefixes.
 AnisetteKit is included as a local source dependency with its LICENSE preserved.
+AnisetteKit revision: db8b41022697b6c19be8a5f01a1ce834145a2a26.
 Only its remote HTTPS provider is used; downloaded ODA binaries are not loaded.
 
 Minimuxer: https://github.com/SideStore/minimuxer
