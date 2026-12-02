@@ -80,7 +80,7 @@ jobs:
           set -euo pipefail
           export APP="$DERIVED_DATA/Build/Products/Debug-iphonesimulator/Mixtape.app"
           python3 - <<'PY'
-          import json, os, subprocess, sys
+          import json, os, subprocess, sys, tempfile
           from pathlib import Path
           sys.path.insert(0, 'scripts')
           app = Path(os.environ['APP']).resolve()
@@ -93,7 +93,18 @@ jobs:
               with p.open('rb') as f: header = f.read(4)
               if header in magic:
                   archs = subprocess.check_output(['xcrun', 'lipo', '-archs', str(p)], text=True).split()
-                  results.append({'binary': p.relative_to(app).as_posix(), 'architectures': archs})
+                  required = {'arm64', 'x86_64'}
+                  assert required.issubset(archs), f'Missing simulator architecture: {p}: {archs}'
+                  original = archs
+                  if set(archs) != required:
+                      with tempfile.TemporaryDirectory(prefix='mixtape-simulator-', dir=p.parent) as temporary:
+                          target = Path(temporary) / p.name
+                          subprocess.run(['xcrun', 'lipo', str(p), '-extract', 'arm64', '-extract', 'x86_64', '-output', str(target)], check=True)
+                          target.chmod(p.stat().st_mode)
+                          target.replace(p)
+                      archs = subprocess.check_output(['xcrun', 'lipo', '-archs', str(p)], text=True).split()
+                  assert set(archs) == required
+                  results.append({'binary': p.relative_to(app).as_posix(), 'originalArchitectures': original, 'architectures': archs})
           (Path(os.environ['LOG_DIR']) / 'arm64-preparation.json').write_text(json.dumps(results, indent=2) + '\n')
           for p in sorted(app.rglob('*.dylib')):
               subprocess.run(['codesign', '--force', '--sign', '-', '--timestamp=none', str(p)], check=True)
