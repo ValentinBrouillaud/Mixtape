@@ -44,11 +44,15 @@ private func installation(renewed: Bool = false) -> RenewalInstallation {
 }
 
 @Test func rejectsChangingTeamOrKeychainPrefix() {
-    for candidate in [RenewalInstallation(app: profile(renewed: true, team: "OTHER12345"), extensions: []),
-                      RenewalInstallation(app: profile(renewed: true, prefix: "OTHER12345", keychain: []), extensions: [])] {
-        #expect(throws: RenewalSafetyError.self) {
-            try RenewalSafety.validate(current: installation(), candidate: candidate, deviceIdentifier: device, now: now)
-        }
+    let team = RenewalInstallation(app: profile(renewed: true, team: "OTHER12345"),
+        extensions: [profile(true, renewed: true, team: "OTHER12345")])
+    #expect(throws: RenewalSafetyError.teamChanged("com.example.mixtape.SIGNED")) {
+        try RenewalSafety.validate(current: installation(), candidate: team, deviceIdentifier: device, now: now)
+    }
+    let prefix = RenewalInstallation(app: profile(renewed: true, prefix: "OTHER12345", keychain: []),
+        extensions: [profile(true, renewed: true, prefix: "OTHER12345", keychain: [])])
+    #expect(throws: RenewalSafetyError.applicationIdentifierPrefixChanged("com.example.mixtape.SIGNED")) {
+        try RenewalSafety.validate(current: installation(), candidate: prefix, deviceIdentifier: device, now: now)
     }
 }
 

@@ -29,6 +29,7 @@ final class MixtapeRenewalController {
     @ObservationIgnored private var staged: (current: RenewalInstallation, candidate: RenewalInstallation, device: String)?
     @ObservationIgnored private var workspace: URL?
     @ObservationIgnored private var backgroundIdentifier = UIBackgroundTaskIdentifier.invalid
+    @ObservationIgnored private var processingTask: BGProcessingTask?
     @ObservationIgnored @Injected(\.playerManager) private var player
     @ObservationIgnored @Injected(\.downloadManager) private var downloads
 
@@ -48,12 +49,19 @@ final class MixtapeRenewalController {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: taskIdentifier, using: .main) { task in
             MainActor.assumeIsolated {
                 guard let processing = task as? BGProcessingTask else { task.setTaskCompleted(success: false); return }
+                shared.processingTask = processing
                 let job = Task { @MainActor in
                     let result = await shared.attemptAutomaticRenewal()
                     shared.scheduleNextAttempt()
-                    processing.setTaskCompleted(success: result)
+                    shared.completeProcessingTask(success: result)
                 }
-                processing.expirationHandler = { job.cancel() }
+                processing.expirationHandler = {
+                    job.cancel()
+                    Task { @MainActor in
+                        shared.releaseBackgroundGrant()
+                        shared.completeProcessingTask(success: false)
+                    }
+                }
             }
         }
     }
@@ -247,10 +255,12 @@ final class MixtapeRenewalController {
               !player.isPlaying && !downloads.isDownloading else { return }
         awaitsHomeScreen = false
         isBusy = true
-        backgroundIdentifier = UIApplication.shared.beginBackgroundTask(withName: "MixtapeRenewal") { }
+        backgroundIdentifier = UIApplication.shared.beginBackgroundTask(withName: "MixtapeRenewal") { [weak self] in
+            Task { @MainActor in self?.releaseBackgroundGrant() }
+        }
         defer {
             isBusy = false
-            if backgroundIdentifier != .invalid { UIApplication.shared.endBackgroundTask(backgroundIdentifier); backgroundIdentifier = .invalid }
+            releaseBackgroundGrant()
         }
         do {
             try Task.checkCancellation()
@@ -264,6 +274,16 @@ final class MixtapeRenewalController {
             try secrets.write(JSONEncoder().encode(pending), key: "pending")
             self.staged = nil
             status = "Réinstallation demandée. La nouvelle signature sera vérifiée au prochain lancement."
+            // An install service can wait for this app to suspend. Holding
+            // either background grant until the install returns would create
+            // a circular wait. Release both after dispatch time; this does not
+            // mark the app renewed, which still requires a relaunch receipt.
+            let release = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                self?.releaseBackgroundGrant()
+                self?.completeProcessingTask(success: true)
+            }
+            defer { release.cancel() }
             try await RenewalDeviceClient.shared.installStaged(bundleIdentifier: staged.current.app.identity.bundleIdentifier)
         } catch { status = "Réinstallation non confirmée. Rouvre Mixtape pour vérifier le profil installé." }
     }
@@ -274,6 +294,19 @@ final class MixtapeRenewalController {
         guard RenewalSchedule.decision(for: installation, now: Date(), activity: activity) == .renewNow else { return false }
         await prepareRenewal(allowCertificateCreation: false)
         return (try? secrets.read("pending")) != nil
+    }
+
+    private func releaseBackgroundGrant() {
+        guard backgroundIdentifier != .invalid else { return }
+        let identifier = backgroundIdentifier
+        backgroundIdentifier = .invalid
+        UIApplication.shared.endBackgroundTask(identifier)
+    }
+
+    private func completeProcessingTask(success: Bool) {
+        let task = processingTask
+        processingTask = nil
+        task?.setTaskCompleted(success: success)
     }
 
     private func scheduleNextAttempt() {
