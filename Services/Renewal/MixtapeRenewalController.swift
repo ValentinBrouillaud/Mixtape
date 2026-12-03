@@ -24,10 +24,13 @@ final class MixtapeRenewalController {
     private(set) var lastVerified: Date?
     private(set) var automaticEnabled = false
     private(set) var hasUnconfirmedAttempt = false
+    private(set) var profileDiagnostics: [String] = []
+    private(set) var phoneConnection = "not_tested"
+    private(set) var appleConnection = "not_attempted"
     var anisetteServer = "https://ani.sidestore.io"
 
     var diagnostic: String {
-        ["Mixtape renewal diagnostic",
+        (["Mixtape renewal diagnostic",
          "version: \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"))",
          "iOS: \(UIDevice.current.systemVersion)",
          "profileAvailable: \(installation != nil)",
@@ -37,7 +40,9 @@ final class MixtapeRenewalController {
          "appleSessionExpires: \(sessionExpiresAt?.ISO8601Format() ?? "unspecified")",
          "certificateStored: \(hasCertificate)", "automaticEnabled: \(automaticEnabled)",
          "lastVerified: \(lastVerified?.ISO8601Format() ?? "none")",
-         "unconfirmedAttempt: \(hasUnconfirmedAttempt)", "status: \(status)"].joined(separator: "\n")
+         "unconfirmedAttempt: \(hasUnconfirmedAttempt)",
+         "phoneConnection: \(phoneConnection)", "appleConnection: \(appleConnection)",
+         "status: \(status)"] + profileDiagnostics).joined(separator: "\n")
     }
 
     @ObservationIgnored private let secrets = RenewalSecretStore()
@@ -86,7 +91,9 @@ final class MixtapeRenewalController {
     }
 
     func reload() {
-        installation = try? AppleRenewalClient.readInstalledProfiles(appURL: Bundle.main.bundleURL)
+        let inspection = AppleRenewalClient.inspectInstalledProfiles(appURL: Bundle.main.bundleURL)
+        installation = inspection.installation
+        profileDiagnostics = inspection.diagnostics
         hasPairing = (try? secrets.read("pairing")) != nil
         hasSession = (try? secrets.read("session")) != nil
         if let data = try? secrets.read("session") {
@@ -98,7 +105,7 @@ final class MixtapeRenewalController {
             lastVerified = receipt.verifiedAt
         }
         guard let installed = installation else {
-            status = "Le profil de signature installé n’est pas disponible."
+            status = "Les profils de signature ne sont pas validés. Tu peux tester le jumelage et la connexion Apple ; le renouvellement reste bloqué. Partage le diagnostic pour identifier le profil concerné."
             return
         }
         hasUnconfirmedAttempt = false
@@ -152,16 +159,27 @@ final class MixtapeRenewalController {
         isBusy = true
         defer { isBusy = false }
         do {
-            guard let pairing = try secrets.read("pairing"), let installed = installation else {
+            guard let pairing = try secrets.read("pairing") else {
                 throw RenewalDeviceError.invalidPairingFile
             }
+            phoneConnection = "testing"
             status = "Connexion à l’iPhone…"
             let udid = try await RenewalDeviceClient.shared.connect(pairingData: pairing)
-            guard installed.profiles.allSatisfy({ $0.deviceIdentifiers.contains(where: { $0.caseInsensitiveCompare(udid) == .orderedSame }) }) else {
-                throw RenewalDeviceError.unexpectedDevice
+            if let installed = installation {
+                guard installed.profiles.allSatisfy({ $0.deviceIdentifiers.contains(where: { $0.caseInsensitiveCompare(udid) == .orderedSame }) }) else {
+                    throw RenewalDeviceError.unexpectedDevice
+                }
+                phoneConnection = "connected_identity_verified"
+                status = "Connexion au service d’installation de cet iPhone réussie."
+            } else {
+                phoneConnection = "connected_profile_unverified"
+                status = "Connexion à l’iPhone réussie. Les profils de signature restent non validés ; le renouvellement est bloqué."
             }
-            status = "Connexion au service d’installation de cet iPhone réussie."
-        } catch { status = "Connexion impossible. Vérifie le Wi-Fi, LocalDevVPN et le fichier de jumelage adapté à iOS." }
+        } catch {
+            let issue = error as? RenewalDeviceError
+            phoneConnection = issue?.rawValue ?? "unknown_error"
+            status = Self.connectionMessage(for: issue)
+        }
         await RenewalDeviceClient.shared.disconnect()
     }
 
@@ -170,6 +188,7 @@ final class MixtapeRenewalController {
         isBusy = true
         defer { isBusy = false; respondToVerification(nil) }
         do {
+            appleConnection = "connecting"
             status = "Connexion à Apple…"
             let client = try makeAppleClient()
             let result = try await client.login(appleID: appleID, password: password) { [weak self] _ in
@@ -180,8 +199,12 @@ final class MixtapeRenewalController {
             UserDefaults.standard.set(anisetteServer, forKey: "mixtape.renewal.server")
             hasSession = true
             sessionExpiresAt = result.expiresAt
+            appleConnection = "session_stored"
             status = "Session Apple enregistrée sur cet iPhone."
-        } catch { status = "Connexion Apple non terminée. Aucun mot de passe n’a été enregistré." }
+        } catch {
+            appleConnection = error is CancellationError ? "cancelled" : "not_completed"
+            status = "Connexion Apple non terminée. Le test du jumelage est indépendant. Aucun mot de passe n’a été enregistré."
+        }
     }
 
     func respondToVerification(_ code: String?) {
@@ -198,6 +221,7 @@ final class MixtapeRenewalController {
             setAutomatic(false)
             try secrets.delete("session")
             hasSession = false
+            appleConnection = "session_cleared"
             sessionExpiresAt = nil
             status = "Session Apple effacée. Le certificat reste conservé pour ne pas perdre sa clé privée."
         } catch { status = "La session Apple n’a pas pu être effacée." }
@@ -422,6 +446,7 @@ final class MixtapeRenewalController {
     }
 
     private static func message(for error: Error) -> String {
+        if let device = error as? RenewalDeviceError { return connectionMessage(for: device) }
         if let safety = error as? RenewalSafetyError {
             switch safety {
             case .expirationNotExtended, .profileIdentifierUnchanged:
@@ -441,6 +466,22 @@ final class MixtapeRenewalController {
             }
         }
         return "La préparation n’a pas abouti. Vérifie le Wi-Fi, LocalDevVPN et le jumelage."
+    }
+
+    private static func connectionMessage(for issue: RenewalDeviceError?) -> String {
+        switch issue {
+        case .invalidPairingFile: return "Le fichier de jumelage n’est pas disponible ou n’est pas valide. Importe-le à nouveau."
+        case .wifiUnavailable: return "Le moteur ne détecte pas de connexion Wi-Fi active. Vérifie le Wi-Fi de l’iPhone."
+        case .vpnUnavailable: return "Aucun tunnel local compatible n’est détecté. Active LocalDevVPN puis recommence le test."
+        case .tunnelUnreachable: return "Le tunnel est détecté, mais le service de cet iPhone reste inaccessible. Vérifie LocalDevVPN et l’accès au réseau local de Mixtape."
+        case .pairingRejected: return "La session jumelée n’a pas pu être ouverte. Le fichier peut être périmé ou l’accès réseau de l’iPhone non préparé."
+        case .transportUnavailable: return "Le transport local n’a pas pu démarrer. Ferme complètement Mixtape, active LocalDevVPN puis rouvre l’app."
+        case .serviceUnavailable: return "Le service de l’iPhone ne fournit pas son identité. Le renouvellement reste bloqué."
+        case .unexpectedDevice: return "L’iPhone joint ne correspond pas aux profils de signature installés. Renouvellement bloqué."
+        case .cancelled: return "Test de connexion annulé."
+        case .busy: return "Une opération de renouvellement est déjà en cours."
+        default: return "La connexion à l’iPhone n’a pas abouti. Partage le diagnostic pour identifier l’étape bloquante."
+        }
     }
 }
 #endif

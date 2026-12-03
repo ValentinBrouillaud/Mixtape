@@ -201,22 +201,16 @@ public struct ProvisioningProfile: Sendable, Codable, Equatable, Hashable, Ident
     }
 
     private static func dictionary(fromEncodedData data: Data) throws -> [String: any Sendable] {
-        let string = String(decoding: data, as: UTF8.self)
-        let scanner = Scanner(string: string)
-
-        guard scanner.scanUpToString("<?xml") != nil,
-              let plistString = scanner.scanUpToString("</plist>"),
-              let plistData = (plistString + "</plist>").data(using: .utf8)
-        else {
+        guard let plistData = ProvisioningProfilePayload.extractPlist(data) else {
             throw DecodingError.dataCorrupted(
-                DecodingError.Context(codingPath: [], debugDescription: "Could not find '<?xml' ... '</plist>' boundary in provisioning profile CMS data (\(data.count) bytes)")
+                DecodingError.Context(codingPath: [], debugDescription: "No supported bounded plist payload in provisioning profile data (\(data.count) bytes)")
             )
         }
 
         let raw = try PropertyListSerialization.propertyList(from: plistData, options: [], format: nil)
         guard let dict = raw as? [String: any Sendable] else {
             throw DecodingError.dataCorrupted(
-                DecodingError.Context(codingPath: [], debugDescription: "Provisioning profile XML root is not a dictionary")
+                DecodingError.Context(codingPath: [], debugDescription: "Provisioning profile plist root is not a dictionary")
             )
         }
         return dict
