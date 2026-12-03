@@ -54,10 +54,10 @@ try checkProfilePayload(try decodedProfilePayload(atLimit) == syntheticProfile, 
 // Foundation parser used by ProvisioningProfile before any fields are trusted.
 let malformed = Data("<?xml version=\"1.0\"?><plist><dict><key>missing value</dict></plist>".utf8)
 var malformedRejected = false
-do { _ = try decodedProfilePayload(malformed) } catch { malformedRejected = true }
+do { malformedRejected = try decodedProfilePayload(malformed) == nil } catch { malformedRejected = true }
 try checkProfilePayload(malformedRejected, "Malformed XML must fail plist decoding")
 var truncatedBinaryRejected = false
-do { _ = try decodedProfilePayload(Data("bplist00broken".utf8)) } catch { truncatedBinaryRejected = true }
+do { truncatedBinaryRejected = try decodedProfilePayload(Data("bplist00broken".utf8)) == nil } catch { truncatedBinaryRejected = true }
 try checkProfilePayload(truncatedBinaryRejected, "Malformed binary plist must fail plist decoding")
 
 print("Provisioning profile payload checks passed (synthetic XML/binary fixtures; CMS authentication not tested).")

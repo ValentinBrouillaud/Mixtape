@@ -150,6 +150,7 @@ final class MixtapeRenewalController {
                 try? FileManager.default.removeItem(at: url)
             }
             hasPairing = true
+            phoneConnection = "not_tested"
             status = "Jumelage importé. Active LocalDevVPN et teste la connexion."
         } catch { status = "Ce fichier de jumelage n’a pas pu être importé." }
     }
