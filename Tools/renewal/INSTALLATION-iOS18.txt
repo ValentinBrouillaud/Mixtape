@@ -73,6 +73,20 @@ Les jumelages Lockdown et Remote Pairing sont reconnus ; une mise à jour d’iO
 peut nécessiter un nouveau jumelage ou une mise à jour du moteur.
 
 Diagnostic et sources
+Le script Windows préfère désormais le jumelage de l’iPhone connecté en USB,
+même si plusieurs anciens jumelages sont enregistrés. Pour le diagnostic seul :
+    python Tools/renewal/export_pairing.py --diagnose
+Ce mode affiche uniquement des compteurs ; il ne lit et n’exporte aucune clé.
+Si connectedUSBCount vaut 0, vérifier que l’iPhone apparaît dans Appareils Apple
+ou iTunes : déverrouiller l’écran, reconnecter le câble et essayer un autre port
+USB si nécessaire. Le service Apple peut fonctionner sans voir d’iPhone.
+Pour choisir explicitement un jumelage déjà enregistré, utiliser l’identifiant
+affiché par Sideloadly, sans le communiquer dans un rapport public :
+    python Tools/renewal/export_pairing.py --device-id "IDENTIFIANT_DE_L_IPHONE"
+L’outil ne refait pas le jumelage et ne réinitialise pas la confiance.
+Ce correctif concerne uniquement les fichiers Python/Windows ; il ne nécessite
+pas une nouvelle installation de l’IPA build 52.
+
 « Partager le diagnostic » fournit la version d’iOS, les échéances et les étapes.
 Il n’inclut aucun compte Apple, mot de passe, code, cookie, certificat, clé privée,
 jumelage ni UDID. Ne pas publier le fichier de jumelage ni le joindre au diagnostic.
