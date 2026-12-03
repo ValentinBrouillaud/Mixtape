@@ -1,6 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import UniformTypeIdentifiers
+import RenewalCore
 
 struct RenewalSettingsView: View {
     @State private var controller = MixtapeRenewalController.shared
