@@ -1,25 +1,26 @@
 Mixtape — prototype du renouvellement intégré pour iOS 18
 
-État : compilation Xcode 26.2 réussie pour iOS 18.0 ; 18 tests Swift et 5 tests
-Python réussis. L’IPA et ses composants ont été vérifiés. Le lancement et un
+État : compilation Xcode 26.2 réussie pour iOS 18.0 ; 18 tests Swift, 23 tests
+Python et les contrôles des formats de profils réussis. L’IPA et ses composants
+ont été vérifiés. Le lancement et un
 premier renouvellement réel restent à essayer sur iPhone avant de pouvoir
 activer le mode automatique.
 
-Source compilée : 7838778e6d305ed208fe7097a96cd87b7fb77709
-Compilation : https://github.com/ValentinBrouillaud/Mixtape/actions/runs/47065355270
-IPA : Mixtape-iOS18-v42-Renewal-Prototype.ipa (32 144 616 octets)
-SHA-256 : c32038b05938e72eb6d5919b3f61b5776799611252550142ca8cbb635add9ce8
+Source compilée : c35be865dffe2655202d3ebf8eec08af3701f31a
+Compilation : https://github.com/ValentinBrouillaud/Mixtape/actions/runs/47101203056
+IPA : Mixtape-iOS18-v42-Renewal-Prototype-b53.ipa (32 154 412 octets)
+SHA-256 : adfe184cce4a4eb22dd93a4b9ac1c43c3bf14cab0451d4eb1041f52d1176394e
 Ce paquet est préparé pour une signature Apple par Sideloadly ; sa signature
 temporaire de compilation ne permet pas une installation directe sur iPhone.
 
-Variante 1.0.42 (52), iOS 18.0 minimum. L’interface utilise les matériaux
+Variante 1.0.42 (53), iOS 18.0 minimum. L’interface utilise les matériaux
 disponibles sur iOS 18 ; le Liquid Glass natif nécessite iOS 26. Les fonctions
 Foundation Models sont exclues de cette variante. Le lecteur, les téléchargements
 et les widgets sont conservés. Le renouvellement utilise le service Anisette
 distant, sans moteur local Unicorn.
 
 Préparation initiale
-1. Installer Mixtape-iOS18-v42-Renewal-Prototype.ipa avec Sideloadly, par-dessus
+1. Installer Mixtape-iOS18-v42-Renewal-Prototype-b53.ipa avec Sideloadly, par-dessus
    Mixtape existant, avec le même compte Apple et la même identité d’application.
    Ne pas supprimer Mixtape.
 2. Installer LocalDevVPN depuis l’App Store et activer sa connexion. L’iPhone
@@ -84,8 +85,20 @@ Pour choisir explicitement un jumelage déjà enregistré, utiliser l’identifi
 affiché par Sideloadly, sans le communiquer dans un rapport public :
     python Tools/renewal/export_pairing.py --device-id "IDENTIFIANT_DE_L_IPHONE"
 L’outil ne refait pas le jumelage et ne réinitialise pas la confiance.
-Ce correctif concerne uniquement les fichiers Python/Windows ; il ne nécessite
-pas une nouvelle installation de l’IPA build 52.
+Les mises à jour de l’outil d’export Python ne demandent pas, à elles seules,
+une nouvelle installation de l’IPA.
+
+Le build 53 corrige un faux message « Connexion impossible » du build 52 :
+un profil illisible empêchait le test réseau avant même sa tentative. Le test
+du jumelage est désormais indépendant des profils et de la connexion Apple.
+Si le test réussit mais que les profils restent non validés, le renouvellement
+reste bloqué. Partager le nouveau diagnostic : main.profileFile/profileDecode,
+extension[index].profileFile/profileDecode, signedIdentity et signedGroups
+permettent de localiser le profil absent, illisible ou incompatible. Les états
+phoneConnection et appleConnection distinguent les deux connexions.
+Le lecteur accepte désormais le XML direct, le bplist direct et le XML encadré.
+Ces corrections ne garantissent pas qu’un profil absent soit récupérable ; les
+profils et les droits réellement signés restent obligatoires pour renouveler.
 
 « Partager le diagnostic » fournit la version d’iOS, les échéances et les étapes.
 Il n’inclut aucun compte Apple, mot de passe, code, cookie, certificat, clé privée,
