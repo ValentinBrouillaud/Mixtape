@@ -5,9 +5,9 @@ import SwiftUI
 // All native iOS 26 behavior is preserved on iOS 26+.
 extension View {
     @ViewBuilder
-    func mixtapeCompatTabBarMinimizeOnScrollDown() -> some View {
+    func mixtapeCompatTabBarMinimizeOnScrollDown(enabled: Bool = true) -> some View {
         if #available(iOS 26.0, *) {
-            self.tabBarMinimizeBehavior(.onScrollDown)
+            self.tabBarMinimizeBehavior(enabled ? .onScrollDown : .never)
         } else {
             self
         }

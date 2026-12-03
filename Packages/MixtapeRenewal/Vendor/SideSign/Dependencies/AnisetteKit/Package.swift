@@ -9,25 +9,10 @@
 
 import PackageDescription
 
-#if canImport(Darwin)
-let unicornBinaryTargets: [Target] = [
-    .binaryTarget(
-        name: "Unicorn",
-        url: "https://github.com/mahee96/unicorn/releases/download/2.1.4-xcf-a53ddc9/Unicorn.xcframework.zip#AnisetteKit",
-        checksum: "52e4ac9e2d704c4941adc2c381df8706aabf673dc843611a90b33ad349d562db"
-    )
-]
-let unicornCoreDependencies: [Target.Dependency] = [
-    "Unicorn"
-]
-let unicornLinkerSettings: [LinkerSetting] = []
-#else
-let unicornBinaryTargets: [Target] = []
-let unicornCoreDependencies: [Target.Dependency] = []
-let unicornLinkerSettings: [LinkerSetting] = [
-    .linkedLibrary("unicorn")
-]
-#endif
+// Mixtape uses only its explicitly supplied HTTPS Anisette provider. Keep the
+// Swift protocol/provisioning code without compiling the local ODA emulator.
+// The upstream Unicorn device binary requires iOS 26.5 and cannot ship in the
+// iOS 18 product. Native sources remain preserved under their original license.
 
 let package = Package(
     name: "AnisetteKit",
@@ -44,29 +29,18 @@ let package = Package(
     dependencies: [],
     targets: [
         .target(
-            name: "anisette_core",
-            dependencies: unicornCoreDependencies,
-            path: "Native",
-            cSettings: [
-                .headerSearchPath(".")
-            ],
-            linkerSettings: unicornLinkerSettings
-        ),
-        .target(
             name: "AnisetteKit",
-            dependencies: [
-                "anisette_core"
-            ],
+            dependencies: [],
             path: ".",
             exclude: [
                 "Package.swift",
                 "Native", 
                 "Tests",
                 "README.md",
+                "UPSTREAM.json",
                 "LICENSE"
             ],
             sources: ["Sources"]
         )
-    ] + unicornBinaryTargets,
-    cxxLanguageStandard: .cxx17
+    ]
 )

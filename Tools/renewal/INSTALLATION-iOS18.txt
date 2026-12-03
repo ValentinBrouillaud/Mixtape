@@ -1,0 +1,73 @@
+Mixtape — prototype du renouvellement intégré pour iOS 18
+
+État : adaptation iOS 18 en cours de compilation et de validation. Un premier
+renouvellement réel sur iPhone doit être confirmé avant de pouvoir activer le
+mode automatique.
+
+Variante 1.0.42 (52), iOS 18.0 minimum. L’interface utilise les matériaux
+disponibles sur iOS 18 ; le Liquid Glass natif nécessite iOS 26. Les fonctions
+Foundation Models sont exclues de cette variante. Le lecteur, les téléchargements
+et les widgets sont conservés. Le renouvellement utilise le service Anisette
+distant, sans moteur local Unicorn.
+
+Préparation initiale
+1. Installer Mixtape-iOS18-v42-Renewal-Prototype.ipa avec Sideloadly, par-dessus
+   Mixtape existant, avec le même compte Apple et la même identité d’application.
+   Ne pas supprimer Mixtape.
+2. Installer LocalDevVPN depuis l’App Store et activer sa connexion. L’iPhone
+   doit être connecté au Wi-Fi pendant les essais et les renouvellements.
+3. Brancher l’iPhone au PC, le déverrouiller et valider « Faire confiance » si
+   demandé. Depuis le dossier Mixtape-iOS, exécuter :
+       python Tools/renewal/export_pairing.py
+   Ce script exporte un jumelage déjà présent sur le PC sans modifier l’original.
+   Il affiche le chemin de l’export et son protocole, sans afficher ses clés.
+   L’export reste par défaut dans le dossier local de l’utilisateur, hors du
+   Bureau OneDrive, et un fichier existant n’est jamais écrasé. Si plusieurs
+   iPhone sont jumelés, préciser --source-file ou --device-id.
+4. Si nécessaire, préparer un nouveau jumelage compatible avec l’iPhone :
+   https://docs.sidestore.io/docs/advanced/pairing-file
+   L’interface SideStore n’est pas nécessaire pour utiliser le prototype.
+5. Transférer l’export par USB dans les Documents de Mixtape avec le partage
+   de fichiers iTunes/Appareils Apple. Dans Mixtape → Réglages → Installation →
+   Renouvellement de signature, importer le fichier puis tester la connexion.
+   Le jumelage est stocké dans le trousseau de cet iPhone. Mixtape tente de
+   supprimer la copie transférée dans ses Documents après l’import ; les fichiers
+   sélectionnés ailleurs ne sont pas supprimés.
+
+Premier renouvellement
+6. Dans ces réglages, se connecter au même compte Apple que celui de Sideloadly
+   et saisir le code de vérification. Le mot de passe n’est pas mémorisé.
+7. Mettre la musique en pause et attendre la fin des téléchargements.
+8. Toucher « Renouveler maintenant » et confirmer la création d’un certificat
+   dédié au premier essai. Aucun autre certificat ne sera révoqué si Apple refuse.
+   Le prototype exige de conserver les identifiants de l’app et du widget,
+   l’équipe, le préfixe et les droits Keychain/App Group réellement installés.
+   Chaque extension doit avoir son profil après la signature initiale ; son
+   absence bloque l’essai.
+9. Après « Signature préparée », revenir à l’écran d’accueil et laisser iOS
+   terminer la réinstallation. Rouvrir ensuite Mixtape.
+10. Vérifier « Renouvellement confirmé » et la nouvelle échéance. Seulement
+    ensuite, activer le renouvellement automatique dans ces réglages.
+
+Fonctionnement et limites
+Le profil gratuit reste valable sept jours. Le moteur tente son renouvellement
+dans les trois jours précédant l’expiration, lors des passages en arrière-plan
+et des créneaux accordés par iOS. La lecture audio et les téléchargements actifs
+reportent la réinstallation. Une signature préparée ne compte jamais comme une
+réussite : les nouveaux profils doivent être observés au lancement suivant.
+
+Le Wi-Fi, LocalDevVPN, le jumelage et la session Apple doivent rester utilisables.
+Le prototype ne renouvelle pas automatiquement la session Apple. Si elle expire
+ou est refusée, il faut se reconnecter dans les réglages. Il ne conserve pas le
+mot de passe et ne fournit pas encore d’alerte anticipée pour une session refusée.
+Un renouvellement n’est pas garanti à une heure fixe ni sans intervention future.
+Les jumelages Lockdown et Remote Pairing sont reconnus ; une mise à jour d’iOS
+peut nécessiter un nouveau jumelage ou une mise à jour du moteur.
+
+Diagnostic et sources
+« Partager le diagnostic » fournit la version d’iOS, les échéances et les étapes.
+Il n’inclut aucun compte Apple, mot de passe, code, cookie, certificat, clé privée,
+jumelage ni UDID. Ne pas publier le fichier de jumelage ni le joindre au diagnostic.
+
+Les sources et licences SideSign/Minimuxer sont conservées dans
+Packages/MixtapeRenewal ; voir THIRD_PARTY_NOTICES.txt et le dossier Vendor.

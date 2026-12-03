@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "MixtapeRenewal",
-    platforms: [.iOS(.v26)],
+    platforms: [.iOS(.v18)],
     products: [
         .library(name: "RenewalApple", targets: ["RenewalApple"]),
         .library(name: "RenewalDevice", targets: ["RenewalDevice"]),

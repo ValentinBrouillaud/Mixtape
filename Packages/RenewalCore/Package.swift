@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "RenewalCore",
-    platforms: [.iOS(.v26), .macOS(.v15)],
+    platforms: [.iOS(.v18), .macOS(.v15)],
     products: [.library(name: "RenewalCore", targets: ["RenewalCore"])],
     targets: [
         .target(name: "RenewalCore"),
