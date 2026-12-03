@@ -1,8 +1,16 @@
 Mixtape — prototype du renouvellement intégré pour iOS 18
 
-État : adaptation iOS 18 en cours de compilation et de validation. Un premier
-renouvellement réel sur iPhone doit être confirmé avant de pouvoir activer le
-mode automatique.
+État : compilation Xcode 26.2 réussie pour iOS 18.0 ; 18 tests Swift et 5 tests
+Python réussis. L’IPA et ses composants ont été vérifiés. Le lancement et un
+premier renouvellement réel restent à essayer sur iPhone avant de pouvoir
+activer le mode automatique.
+
+Source compilée : 7838778e6d305ed208fe7097a96cd87b7fb77709
+Compilation : https://github.com/ValentinBrouillaud/Mixtape/actions/runs/47065355270
+IPA : Mixtape-iOS18-v42-Renewal-Prototype.ipa (32 144 616 octets)
+SHA-256 : c32038b05938e72eb6d5919b3f61b5776799611252550142ca8cbb635add9ce8
+Ce paquet est préparé pour une signature Apple par Sideloadly ; sa signature
+temporaire de compilation ne permet pas une installation directe sur iPhone.
 
 Variante 1.0.42 (52), iOS 18.0 minimum. L’interface utilise les matériaux
 disponibles sur iOS 18 ; le Liquid Glass natif nécessite iOS 26. Les fonctions
