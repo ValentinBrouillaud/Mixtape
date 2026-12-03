@@ -1,0 +1,9 @@
+{
+  "repository": "https://github.com/SideStore/SideSign",
+  "commit": "752d1ef602aa792a432ffa1e71646dc1ecf7363c",
+  "downstreamChanges": [
+    "Removed unused CLI/test targets",
+    "Disabled debugLog and verboseLog without evaluating messages"
+  ],
+  "purpose": "Mixtape integrated renewal prototype"
+}

@@ -691,6 +691,21 @@ final class DownloadManager: NSObject, DownloadManagerProtocol {
         }
     }
 
+    func persistForRenewal() async throws {
+        guard !skipPersistence else { return }
+        let data = try JSONEncoder().encode(DownloadCatalog(downloads: downloads, pendingTasks: activeTasks, playlists: playlists))
+        let targetURL = Self.catalogURL
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            catalogWriteQueue.async {
+                do {
+                    try FileManager.default.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try data.write(to: targetURL, options: .atomic)
+                    continuation.resume()
+                } catch { continuation.resume(throwing: error) }
+            }
+        }
+    }
+
     private func saveCatalog() {
         guard !skipPersistence else { return }
 

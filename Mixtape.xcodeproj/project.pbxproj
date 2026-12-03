@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A44200000000000000000001 /* RenewalCore in Frameworks */ = {isa = PBXBuildFile; productRef = A44200000000000000000011 /* RenewalCore */; platformFilter = ios; };
+		A44200000000000000000002 /* RenewalApple in Frameworks */ = {isa = PBXBuildFile; productRef = A44200000000000000000012 /* RenewalApple */; platformFilter = ios; };
+		A44200000000000000000003 /* RenewalDevice in Frameworks */ = {isa = PBXBuildFile; productRef = A44200000000000000000013 /* RenewalDevice */; platformFilter = ios; };
 		740007C12F206639001E2661 /* MobileVLCKit.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7400FD862F1F315E001E2661 /* MobileVLCKit.xcframework */; platformFilter = ios; };
 		740007C22F206639001E2661 /* MobileVLCKit.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 7400FD862F1F315E001E2661 /* MobileVLCKit.xcframework */; platformFilter = ios; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		7400FD8A2F1F3200001E2661 /* VLCKit.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7400FD8B2F1F3200001E2661 /* VLCKit.xcframework */; platformFilters = (macos, ); };
@@ -153,6 +156,9 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A44200000000000000000001 /* RenewalCore in Frameworks */,
+				A44200000000000000000002 /* RenewalApple in Frameworks */,
+				A44200000000000000000003 /* RenewalDevice in Frameworks */,
 				746244102F0339850011355B /* Alamofire in Frameworks */,
 				745534CF2EFF818D00DC5AA6 /* SwiftUIIntrospect in Frameworks */,
 				7452E0AD2EFCD0E700EDD8A4 /* SwiftUINavigation in Frameworks */,
@@ -238,6 +244,9 @@
 			);
 			name = Mixtape;
 			packageProductDependencies = (
+				A44200000000000000000011 /* RenewalCore */,
+				A44200000000000000000012 /* RenewalApple */,
+				A44200000000000000000013 /* RenewalDevice */,
 				7452E0A62EFCD0C100EDD8A4 /* FactoryKit */,
 				7452E0A92EFCD0D500EDD8A4 /* CasePaths */,
 				7452E0AC2EFCD0E700EDD8A4 /* SwiftUINavigation */,
@@ -305,6 +314,8 @@
 			mainGroup = 7452DF342EFCCFA300EDD8A4;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				A44200000000000000000021 /* XCLocalSwiftPackageReference "Packages/RenewalCore" */,
+				A44200000000000000000022 /* XCLocalSwiftPackageReference "Packages/MixtapeRenewal" */,
 				7452E0A52EFCD0C100EDD8A4 /* XCRemoteSwiftPackageReference "Factory" */,
 				7452E0A82EFCD0D500EDD8A4 /* XCRemoteSwiftPackageReference "swift-case-paths" */,
 				7452E0AB2EFCD0E700EDD8A4 /* XCRemoteSwiftPackageReference "swift-navigation" */,
@@ -703,6 +714,17 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		A44200000000000000000021 /* XCLocalSwiftPackageReference "Packages/RenewalCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/RenewalCore;
+		};
+		A44200000000000000000022 /* XCLocalSwiftPackageReference "Packages/MixtapeRenewal" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/MixtapeRenewal;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCRemoteSwiftPackageReference section */
 		744D0B962F00CEE300F9E048 /* XCRemoteSwiftPackageReference "Kingfisher" */ = {
 			isa = XCRemoteSwiftPackageReference;
@@ -755,6 +777,21 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		A44200000000000000000011 /* RenewalCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A44200000000000000000021;
+			productName = RenewalCore;
+		};
+		A44200000000000000000012 /* RenewalApple */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A44200000000000000000022;
+			productName = RenewalApple;
+		};
+		A44200000000000000000013 /* RenewalDevice */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A44200000000000000000022;
+			productName = RenewalDevice;
+		};
 		744D0B972F00CEE300F9E048 /* Kingfisher */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 744D0B962F00CEE300F9E048 /* XCRemoteSwiftPackageReference "Kingfisher" */;

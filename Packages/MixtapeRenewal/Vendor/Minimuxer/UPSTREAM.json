@@ -1,0 +1,9 @@
+{
+  "repository": "https://github.com/SideStore/minimuxer",
+  "commit": "12be70dc2627307a16bfd2dc7a009080d5bec909",
+  "downstreamChanges": [
+    "Removed unused CLI/test targets",
+    "Disabled debugLog and verboseLog without evaluating messages"
+  ],
+  "purpose": "Mixtape integrated renewal prototype"
+}
