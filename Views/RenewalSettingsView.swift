@@ -25,7 +25,7 @@ struct RenewalSettingsView: View {
                     }
                     LabeledContent("Widgets", value: "\(installation.extensions.count)")
                 } else {
-                    Text("Profil non disponible. Cette fonction nécessite Mixtape installée sur un iPhone avec un profil de développement.")
+                    Text("Profils de signature non validés. Le test du jumelage et la connexion Apple restent accessibles ; le renouvellement est bloqué. Le diagnostic précise le profil absent ou illisible.")
                 }
                 if let date = controller.lastVerified {
                     LabeledContent("Dernier renouvellement confirmé") {
@@ -47,7 +47,7 @@ struct RenewalSettingsView: View {
                 LabeledContent("Jumelage", value: controller.hasPairing ? "Importé" : "À configurer")
                 Button("Importer le fichier de jumelage") { importing = true }
                     .disabled(controller.isBusy || controller.awaitsHomeScreen)
-                Link("Préparer le jumelage sur un ordinateur", destination: URL(string: "https://github.com/ValentinBrouillaud/Mixtape/blob/codex/integrated-refresh-prototype/Tools/renewal/INSTALLATION.txt")!)
+                Link("Préparer le jumelage sur un ordinateur", destination: URL(string: "https://github.com/ValentinBrouillaud/Mixtape/blob/codex/ios18-renewal-prototype/Tools/renewal/INSTALLATION-iOS18.txt")!)
                 Link("Configurer LocalDevVPN", destination: URL(string: "https://docs.sidestore.io/docs/installation/prerequisites.html")!)
                 Button("Tester la connexion à cet iPhone") {
                     Task { await controller.testConnection() }

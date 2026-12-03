@@ -3,7 +3,9 @@
   "commit": "752d1ef602aa792a432ffa1e71646dc1ecf7363c",
   "downstreamChanges": [
     "Removed unused CLI/test targets",
-    "Disabled debugLog and verboseLog without evaluating messages"
+    "Disabled debugLog and verboseLog without evaluating messages",
+    "Restricted local AnisetteKit dependency to explicit remote providers; excluded native ODA and Unicorn targets for iOS 18 compatibility",
+    "Extract bounded direct XML/binary plist or XML payload bytes for provisioning metadata without claiming CMS authentication"
   ],
   "purpose": "Mixtape integrated renewal prototype"
 }

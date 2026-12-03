@@ -10,7 +10,6 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
-import anisette_core
 
 public enum ProvisioningStorage: Equatable, Sendable {
     case disk
@@ -68,13 +67,14 @@ public class AnisetteClient: AnisetteClientProtocol, @unchecked Sendable {
         self.lookupURL = lookupURL
         self.requiredLibraries = requiredLibraries
 
-        let resolvedProvider: any AnisetteDataProvider = provider ?? {
-            #if os(macOS)
-            return NativeAnisetteDataProvider()
-            #else
-            return UnicornAnisetteDataProvider()
-            #endif
-        }()
+        // Mixtape deliberately excludes local ODA loaders. An explicit remote
+        // provider retains the upstream provisioning flow without linking an
+        // emulator whose device binary requires a newer iOS deployment target.
+        guard let resolvedProvider = provider else {
+            throw AnisetteError.librariesNotFound(
+                reason: "This Mixtape build requires an explicit remote Anisette provider; local ODA is disabled."
+            )
+        }
         self.provider = resolvedProvider
 
         if resolvedProvider.requiresLocalLibraries {
@@ -312,7 +312,7 @@ extension AnisetteClient {
         return nil
     }
 
-    private func sendRequest(_ req: URLRequest, step: String, endpointName: String) async throws -> (data: Data, response: URLResponse) {
+    private func sendRequest(_ req: URLRequest, step: String, endpointName: String) async throws -> (data: Data,response: URLResponse) {
         let (data, resp) = try await URLSession.shared.data(for: req)
         let statusCode = (resp as? HTTPURLResponse)?.statusCode ?? -1
         verboseLog("[AnisetteKit] \(step) HTTP status: \(statusCode)")

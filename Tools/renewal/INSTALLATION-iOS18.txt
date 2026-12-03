@@ -1,0 +1,108 @@
+Mixtape — prototype du renouvellement intégré pour iOS 18
+
+État : compilation Xcode 26.2 réussie pour iOS 18.0 ; 18 tests Swift, 23 tests
+Python et les contrôles des formats de profils réussis. L’IPA et ses composants
+ont été vérifiés. Le lancement et un
+premier renouvellement réel restent à essayer sur iPhone avant de pouvoir
+activer le mode automatique.
+
+Source compilée : c35be865dffe2655202d3ebf8eec08af3701f31a
+Compilation : https://github.com/ValentinBrouillaud/Mixtape/actions/runs/47101203056
+IPA : Mixtape-iOS18-v42-Renewal-Prototype-b53.ipa (32 154 412 octets)
+SHA-256 : adfe184cce4a4eb22dd93a4b9ac1c43c3bf14cab0451d4eb1041f52d1176394e
+Ce paquet est préparé pour une signature Apple par Sideloadly ; sa signature
+temporaire de compilation ne permet pas une installation directe sur iPhone.
+
+Variante 1.0.42 (53), iOS 18.0 minimum. L’interface utilise les matériaux
+disponibles sur iOS 18 ; le Liquid Glass natif nécessite iOS 26. Les fonctions
+Foundation Models sont exclues de cette variante. Le lecteur, les téléchargements
+et les widgets sont conservés. Le renouvellement utilise le service Anisette
+distant, sans moteur local Unicorn.
+
+Préparation initiale
+1. Installer Mixtape-iOS18-v42-Renewal-Prototype-b53.ipa avec Sideloadly, par-dessus
+   Mixtape existant, avec le même compte Apple et la même identité d’application.
+   Ne pas supprimer Mixtape.
+2. Installer LocalDevVPN depuis l’App Store et activer sa connexion. L’iPhone
+   doit être connecté au Wi-Fi pendant les essais et les renouvellements.
+3. Brancher l’iPhone au PC, le déverrouiller et valider « Faire confiance » si
+   demandé. Depuis le dossier Mixtape-iOS, exécuter :
+       python Tools/renewal/export_pairing.py
+   Ce script exporte un jumelage déjà présent sur le PC sans modifier l’original.
+   Il affiche le chemin de l’export et son protocole, sans afficher ses clés.
+   L’export reste par défaut dans le dossier local de l’utilisateur, hors du
+   Bureau OneDrive, et un fichier existant n’est jamais écrasé. Si plusieurs
+   iPhone sont jumelés, préciser --source-file ou --device-id.
+4. Si nécessaire, préparer un nouveau jumelage compatible avec l’iPhone :
+   https://docs.sidestore.io/docs/advanced/pairing-file
+   L’interface SideStore n’est pas nécessaire pour utiliser le prototype.
+5. Transférer l’export par USB dans les Documents de Mixtape avec le partage
+   de fichiers iTunes/Appareils Apple. Dans Mixtape → Réglages → Installation →
+   Renouvellement de signature, importer le fichier puis tester la connexion.
+   Le jumelage est stocké dans le trousseau de cet iPhone. Mixtape tente de
+   supprimer la copie transférée dans ses Documents après l’import ; les fichiers
+   sélectionnés ailleurs ne sont pas supprimés.
+
+Premier renouvellement
+6. Dans ces réglages, se connecter au même compte Apple que celui de Sideloadly
+   et saisir le code de vérification. Le mot de passe n’est pas mémorisé.
+7. Mettre la musique en pause et attendre la fin des téléchargements.
+8. Toucher « Renouveler maintenant » et confirmer la création d’un certificat
+   dédié au premier essai. Aucun autre certificat ne sera révoqué si Apple refuse.
+   Le prototype exige de conserver les identifiants de l’app et du widget,
+   l’équipe, le préfixe et les droits Keychain/App Group réellement installés.
+   Chaque extension doit avoir son profil après la signature initiale ; son
+   absence bloque l’essai.
+9. Après « Signature préparée », revenir à l’écran d’accueil et laisser iOS
+   terminer la réinstallation. Rouvrir ensuite Mixtape.
+10. Vérifier « Renouvellement confirmé » et la nouvelle échéance. Seulement
+    ensuite, activer le renouvellement automatique dans ces réglages.
+
+Fonctionnement et limites
+Le profil gratuit reste valable sept jours. Le moteur tente son renouvellement
+dans les trois jours précédant l’expiration, lors des passages en arrière-plan
+et des créneaux accordés par iOS. La lecture audio et les téléchargements actifs
+reportent la réinstallation. Une signature préparée ne compte jamais comme une
+réussite : les nouveaux profils doivent être observés au lancement suivant.
+
+Le Wi-Fi, LocalDevVPN, le jumelage et la session Apple doivent rester utilisables.
+Le prototype ne renouvelle pas automatiquement la session Apple. Si elle expire
+ou est refusée, il faut se reconnecter dans les réglages. Il ne conserve pas le
+mot de passe et ne fournit pas encore d’alerte anticipée pour une session refusée.
+Un renouvellement n’est pas garanti à une heure fixe ni sans intervention future.
+Les jumelages Lockdown et Remote Pairing sont reconnus ; une mise à jour d’iOS
+peut nécessiter un nouveau jumelage ou une mise à jour du moteur.
+
+Diagnostic et sources
+Le script Windows préfère désormais le jumelage de l’iPhone connecté en USB,
+même si plusieurs anciens jumelages sont enregistrés. Pour le diagnostic seul :
+    python Tools/renewal/export_pairing.py --diagnose
+Ce mode affiche uniquement des compteurs ; il ne lit et n’exporte aucune clé.
+Si connectedUSBCount vaut 0, vérifier que l’iPhone apparaît dans Appareils Apple
+ou iTunes : déverrouiller l’écran, reconnecter le câble et essayer un autre port
+USB si nécessaire. Le service Apple peut fonctionner sans voir d’iPhone.
+Pour choisir explicitement un jumelage déjà enregistré, utiliser l’identifiant
+affiché par Sideloadly, sans le communiquer dans un rapport public :
+    python Tools/renewal/export_pairing.py --device-id "IDENTIFIANT_DE_L_IPHONE"
+L’outil ne refait pas le jumelage et ne réinitialise pas la confiance.
+Les mises à jour de l’outil d’export Python ne demandent pas, à elles seules,
+une nouvelle installation de l’IPA.
+
+Le build 53 corrige un faux message « Connexion impossible » du build 52 :
+un profil illisible empêchait le test réseau avant même sa tentative. Le test
+du jumelage est désormais indépendant des profils et de la connexion Apple.
+Si le test réussit mais que les profils restent non validés, le renouvellement
+reste bloqué. Partager le nouveau diagnostic : main.profileFile/profileDecode,
+extension[index].profileFile/profileDecode, signedIdentity et signedGroups
+permettent de localiser le profil absent, illisible ou incompatible. Les états
+phoneConnection et appleConnection distinguent les deux connexions.
+Le lecteur accepte désormais le XML direct, le bplist direct et le XML encadré.
+Ces corrections ne garantissent pas qu’un profil absent soit récupérable ; les
+profils et les droits réellement signés restent obligatoires pour renouveler.
+
+« Partager le diagnostic » fournit la version d’iOS, les échéances et les étapes.
+Il n’inclut aucun compte Apple, mot de passe, code, cookie, certificat, clé privée,
+jumelage ni UDID. Ne pas publier le fichier de jumelage ni le joindre au diagnostic.
+
+Les sources et licences SideSign/Minimuxer sont conservées dans
+Packages/MixtapeRenewal ; voir THIRD_PARTY_NOTICES.txt et le dossier Vendor.

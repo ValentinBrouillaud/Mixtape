@@ -1,0 +1,12 @@
+{
+  "repository": "https://github.com/mahee96/AnisetteKit",
+  "commit": "db8b41022697b6c19be8a5f01a1ce834145a2a26",
+  "downstreamChanges": [
+    "Disabled sensitive log messages without evaluating them",
+    "Removed anisette_core and Unicorn from the Swift package target graph",
+    "Removed local native and Unicorn provider implementations from compiled Swift sources",
+    "Require an explicitly supplied remote provider instead of an implicit local ODA fallback",
+    "Retained original native sources and license outside the compiled target"
+  ],
+  "reason": "Mixtape uses remote HTTPS Anisette only; the upstream Unicorn iPhone archive requires iOS 26.5 and is unsuitable for the iOS 18 product"
+}

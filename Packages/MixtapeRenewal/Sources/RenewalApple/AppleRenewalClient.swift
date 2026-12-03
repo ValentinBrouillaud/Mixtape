@@ -39,6 +39,13 @@ public struct PreparedRenewalMaterials: Sendable {
     fileprivate let team: Team
 }
 
+/// Diagnostics contain role labels and fixed statuses only. Validated identity
+/// metadata remains in `installation` for the renewal safety checks, not logs.
+public struct InstalledProfileInspection: Sendable {
+    public let installation: RenewalInstallation?
+    public let diagnostics: [String]
+}
+
 /// Apple authentication, profile generation and signing, without installation.
 /// Never revokes certificates, removes apps, registers a different bundle ID,
 /// changes app groups, or persists an Apple account password.
@@ -218,30 +225,174 @@ public actor AppleRenewalClient {
     }
 
     public nonisolated static func readInstalledProfiles(appURL: URL) throws -> RenewalInstallation {
-        let main = try readProfile(at: appURL)
-        let plugins = appURL.appendingPathComponent("PlugIns", isDirectory: true)
-        let urls = (try? FileManager.default.contentsOfDirectory(at: plugins, includingPropertiesForKeys: nil)) ?? []
-        let extensions = try urls.filter { $0.pathExtension == "appex" }.sorted { $0.lastPathComponent < $1.lastPathComponent }.map(readProfile)
-        return RenewalInstallation(app: main, extensions: extensions)
+        let evaluation = evaluateInstalledProfiles(appURL: appURL)
+        if let failure = evaluation.failure { throw failure }
+        guard let installation = evaluation.inspection.installation else {
+            throw RenewalAppleError.profileUnavailable
+        }
+        return installation
     }
 
-    private nonisolated static func readProfile(at bundleURL: URL) throws -> RenewalProfile {
-        guard let bundle = Bundle(url: bundleURL), let id = bundle.bundleIdentifier else { throw RenewalAppleError.profileUnavailable }
+    public nonisolated static func inspectInstalledProfiles(appURL: URL) -> InstalledProfileInspection {
+        evaluateInstalledProfiles(appURL: appURL).inspection
+    }
+
+    private nonisolated static func evaluateInstalledProfiles(appURL: URL)
+        -> (inspection: InstalledProfileInspection, failure: RenewalAppleError?) {
+        var diagnostics: [String] = []
+        var failure: RenewalAppleError?
+        func inspect(_ url: URL, role: String) -> RenewalProfile? {
+            do {
+                return try readProfile(at: url, role: role, diagnostics: &diagnostics)
+            } catch let error as RenewalAppleError {
+                if failure == nil { failure = error }
+            } catch {
+                if failure == nil { failure = .profileUnavailable }
+            }
+            return nil
+        }
+
+        let main = inspect(appURL, role: "main")
+        let plugins = appURL.appendingPathComponent("PlugIns", isDirectory: true)
+        var extensionURLs: [URL] = []
+        var pluginsPresent = false
+        var extensionCountKnown = false
+        do {
+            let values = try plugins.resourceValues(forKeys: [.isDirectoryKey])
+            guard values.isDirectory == true else {
+                diagnostics.append("extensionsDirectory: not_directory")
+                throw RenewalAppleError.profileUnavailable
+            }
+            pluginsPresent = true
+        } catch {
+            let issue = error as NSError
+            if issue.domain == NSCocoaErrorDomain &&
+                (issue.code == CocoaError.Code.fileReadNoSuchFile.rawValue || issue.code == CocoaError.Code.fileNoSuchFile.rawValue) {
+                diagnostics.append("extensionsDirectory: absent")
+                extensionCountKnown = true
+            } else {
+                if !(error is RenewalAppleError) { diagnostics.append("extensionsDirectory: unreadable") }
+                if failure == nil { failure = .profileUnavailable }
+            }
+        }
+        if pluginsPresent {
+            do {
+                extensionURLs = try FileManager.default.contentsOfDirectory(at: plugins,
+                    includingPropertiesForKeys: nil)
+                    .filter { $0.pathExtension.lowercased() == "appex" }
+                    .sorted { $0.lastPathComponent < $1.lastPathComponent }
+                diagnostics.append("extensionsDirectory: readable")
+                extensionCountKnown = true
+            } catch {
+                // A directory known to exist must never silently become an
+                // empty extension inventory when its enumeration fails.
+                diagnostics.append("extensionsDirectory: unreadable")
+                if failure == nil { failure = .profileUnavailable }
+            }
+        }
+        diagnostics.append("extensionCount: \(extensionCountKnown ? String(extensionURLs.count) : "unknown")")
+        let extensions = extensionURLs.enumerated().compactMap { index, url in
+            inspect(url, role: "extension[\(index)]")
+        }
+        let installation: RenewalInstallation?
+        if failure == nil, let main, extensions.count == extensionURLs.count {
+            installation = RenewalInstallation(app: main, extensions: extensions)
+        } else {
+            installation = nil
+        }
+        diagnostics.append("installedProfiles: \(installation == nil ? "unavailable" : "validated")")
+        return (InstalledProfileInspection(installation: installation, diagnostics: diagnostics), failure)
+    }
+
+    private nonisolated static func readProfile(at bundleURL: URL, role: String,
+        diagnostics: inout [String]) throws -> RenewalProfile {
+        guard let bundle = Bundle(url: bundleURL), let id = bundle.bundleIdentifier else {
+            diagnostics.append("\(role).bundleMetadata: unavailable")
+            throw RenewalAppleError.profileUnavailable
+        }
+        diagnostics.append("\(role).bundleMetadata: readable")
         let url = bundleURL.appendingPathComponent("embedded.mobileprovision")
-        guard let data = try? Data(contentsOf: url), data.count <= 1024 * 1024,
-              let profile = try? ProvisioningProfile(data: data) else { throw RenewalAppleError.profileUnavailable }
-        let allowance = try metadata(profile, bundleIdentifier: id)
-        guard let app = AppBundle(fileURL: bundleURL) else { throw RenewalAppleError.profileUnavailable }
+        do {
+            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard values.isRegularFile == true else {
+                diagnostics.append("\(role).profileFile: not_regular")
+                throw RenewalAppleError.profileUnavailable
+            }
+            guard let size = values.fileSize, size > 0 && size <= 1024 * 1024 else {
+                diagnostics.append("\(role).profileFile: empty_or_oversized")
+                throw RenewalAppleError.profileUnavailable
+            }
+            diagnostics.append("\(role).profileFile: present")
+        } catch let error as RenewalAppleError { throw error }
+        catch {
+            let issue = error as NSError
+            let missing = issue.domain == NSCocoaErrorDomain &&
+                (issue.code == CocoaError.Code.fileReadNoSuchFile.rawValue || issue.code == CocoaError.Code.fileNoSuchFile.rawValue)
+            diagnostics.append("\(role).profileFile: \(missing ? "missing" : "inaccessible")")
+            throw RenewalAppleError.profileUnavailable
+        }
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+            guard !data.isEmpty && data.count <= 1024 * 1024 else {
+                diagnostics.append("\(role).profileRead: empty_or_oversized")
+                throw RenewalAppleError.profileUnavailable
+            }
+            diagnostics.append("\(role).profileRead: readable")
+        } catch let error as RenewalAppleError { throw error }
+        catch {
+            diagnostics.append("\(role).profileRead: unreadable")
+            throw RenewalAppleError.profileUnavailable
+        }
+        let profile: ProvisioningProfile
+        do {
+            profile = try ProvisioningProfile(data: data)
+            diagnostics.append("\(role).profileDecode: valid")
+        } catch {
+            diagnostics.append("\(role).profileDecode: failed")
+            throw RenewalAppleError.profileUnavailable
+        }
+        let allowance: RenewalProfile
+        do {
+            allowance = try metadata(profile, bundleIdentifier: id)
+            diagnostics.append("\(role).profileAuthorization: valid")
+        } catch let error as RenewalAppleError {
+            switch error {
+            case .profileDoesNotAuthorizeApp:
+                diagnostics.append("\(role).profileAuthorization: bundle_not_authorized")
+            default:
+                diagnostics.append("\(role).profileAuthorization: invalid_identity_metadata")
+            }
+            throw error
+        }
+        guard let app = AppBundle(fileURL: bundleURL) else {
+            diagnostics.append("\(role).signedEntitlements: bundle_unreadable")
+            throw RenewalAppleError.profileUnavailable
+        }
         let rights = app.entitlements
-        guard rights["application-identifier"] as? String == allowance.identity.applicationIdentifierPrefix + "." + id,
-              rights["com.apple.developer.team-identifier"] as? String == allowance.identity.teamIdentifier else {
+        diagnostics.append("\(role).signedEntitlements: \(rights.isEmpty ? "xml_unavailable" : "xml_readable")")
+        guard let signedAppID = rights["application-identifier"] as? String,
+              let signedTeam = rights["com.apple.developer.team-identifier"] as? String else {
+            diagnostics.append("\(role).signedIdentity: missing_fields")
             throw RenewalAppleError.identityChanged
         }
+        guard signedAppID == allowance.identity.applicationIdentifierPrefix + "." + id,
+              signedTeam == allowance.identity.teamIdentifier else {
+            diagnostics.append("\(role).signedIdentity: mismatch")
+            throw RenewalAppleError.identityChanged
+        }
+        diagnostics.append("\(role).signedIdentity: matches_profile")
         let identity = RenewalIdentity(bundleIdentifier: id, teamIdentifier: allowance.identity.teamIdentifier,
             applicationIdentifierPrefix: allowance.identity.applicationIdentifierPrefix,
             keychainGroups: rights["keychain-access-groups"] as? [String] ?? [],
             appGroups: rights["com.apple.security.application-groups"] as? [String] ?? [])
-        try authorize(identity, by: allowance.identity)
+        do {
+            try authorize(identity, by: allowance.identity)
+            diagnostics.append("\(role).signedGroups: authorized")
+        } catch {
+            diagnostics.append("\(role).signedGroups: rejected")
+            throw error
+        }
         return RenewalProfile(identity: identity, identifier: allowance.identifier,
             expiresAt: allowance.expiresAt, deviceIdentifiers: allowance.deviceIdentifiers)
     }

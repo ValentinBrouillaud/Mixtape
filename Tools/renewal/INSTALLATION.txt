@@ -71,6 +71,16 @@ une session refusée par Apple.
 Un renouvellement n’est pas garanti à une heure fixe ni sans intervention future.
 
 Diagnostic
+Le script préfère le jumelage de l’iPhone présent en USB parmi les enregistrements
+Windows. « --diagnose » affiche seulement les compteurs, sans lire les clés.
+Si connectedUSBCount vaut 0, vérifier la détection dans Appareils Apple ou iTunes,
+reconnecter l’iPhone déverrouillé et essayer un autre port USB si nécessaire.
+« --device-id IDENTIFIANT » permet aussi de sélectionner un jumelage enregistré
+avec l’identifiant affiché dans Sideloadly. L’outil ne refait pas le jumelage et
+ne réinitialise pas la confiance. Ce correctif Python ne demande pas de réinstaller
+l’IPA. Le script peut lire le jumelage auprès du service Apple local lorsque son
+fichier n’est pas disponible et compléter SystemBUID sans modifier l’original.
+
 « Partager le diagnostic » fournit la version d’iOS, les échéances et les étapes.
 Il n’inclut aucun compte Apple, mot de passe, code de vérification, cookie,
 certificat, clé privée, fichier de jumelage ou UDID.

@@ -10,9 +10,16 @@ License: GPL-3.0; full text in Vendor/SideSign/LICENSE.
 Downstream changes: unused CLI/test targets removed; sensitive logging disabled.
 The signer also requires a matching profile for every bundle and preserves
 installed Keychain/App Group entitlements instead of rewriting their prefixes.
+Provisioning metadata accepts direct XML/binary plists and extracts XML payload
+bytes from existing wrappers, bounded to 1 MiB. This extraction does not verify
+CMS signatures; the existing strict metadata checks and iOS installation
+verification remain necessary.
 AnisetteKit is included as a local source dependency with its LICENSE preserved.
 AnisetteKit revision: db8b41022697b6c19be8a5f01a1ce834145a2a26.
-Only its remote HTTPS provider is used; downloaded ODA binaries are not loaded.
+Its downstream target contains only Swift code for explicitly supplied remote
+HTTPS providers. The unused native ODA target, implicit local providers and
+Unicorn binary dependency are excluded because that upstream device binary
+requires iOS 26.5. Original native sources and their license remain preserved.
 
 Minimuxer: https://github.com/SideStore/minimuxer
 Revision: 12be70dc2627307a16bfd2dc7a009080d5bec909
@@ -21,7 +28,7 @@ Downstream changes: unused test target removed; sensitive logging disabled,
 including native IDevice logger. Local Common and DeviceGateway packages included.
 
 Their Swift package manifests identify the remaining source dependencies and
-checksummed binary releases (EMProxy, IDevice, libimobiledevice, Unicorn,
+checksummed binary releases (EMProxy, IDevice, libimobiledevice,
 RemotePairingKit, CodeSignKit, GSACryptoKit, libdeflate and swift-crypto).
 The resolved dependency versions are retained with each build's diagnostics.
 

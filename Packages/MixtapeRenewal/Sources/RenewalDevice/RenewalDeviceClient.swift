@@ -2,8 +2,9 @@ import Foundation
 @preconcurrency import Minimuxer
 import MinimuxerCommon
 
-public enum RenewalDeviceError: Error, Sendable {
+public enum RenewalDeviceError: String, Error, Sendable {
     case busy, invalidPairingFile, notConnected, connectionFailed, unexpectedDevice, invalidBundle, nothingStaged
+    case wifiUnavailable, vpnUnavailable, tunnelUnreachable, pairingRejected, transportUnavailable, serviceUnavailable, cancelled
 }
 
 /// One installer transport per process. No certificate, account or profile
@@ -87,24 +88,30 @@ public actor RenewalDeviceClient {
                 return ServicePort(protocolType: .rppairing, port: port)
             }
         ))
+        var fallback = RenewalDeviceError.transportUnavailable
         do {
             muxer.emproxy.setHandshakeClient(host: "", port: 62078, enabled: false)
             try await muxer.emproxy.start(host: "127.0.0.1", port: 51820)
             _ = await muxer.network.start()
             let cache = FileManager.default.temporaryDirectory.appendingPathComponent("MixtapeRenewalTransport", isDirectory: true)
             try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+            fallback = .pairingRejected
             try await muxer.core.start(pairingFile: xml, mountPath: cache.path, preferred: protocolType)
             // The first NWPath update can precede parsing the pairing record.
             // Recompute the VPN endpoint using the now-known protocol/port.
             await muxer.network.refreshEndpoint()
             try Task.checkCancellation()
             let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+            var lastIssue = RenewalDeviceError.connectionFailed
             while true {
                 try Task.checkCancellation()
-                if case .success(true) = await muxer.core.isReady(withNetworkCheck: true, withDDIMountCheck: false) { break }
-                guard ContinuousClock.now < deadline else { throw RenewalDeviceError.connectionFailed }
+                let ready = await muxer.core.isReady(withNetworkCheck: true, withDDIMountCheck: false)
+                if case .success(true) = ready { break }
+                if case .failure(let issue) = ready { lastIssue = Self.connectionIssue(issue, fallback: .connectionFailed) }
+                guard ContinuousClock.now < deadline else { throw lastIssue }
                 try await Task.sleep(for: .milliseconds(250))
             }
+            fallback = .serviceUnavailable
             let udid = try await muxer.core.fetchUDID()
             guard !udid.isEmpty else { throw RenewalDeviceError.connectionFailed }
             connectedUDID = udid
@@ -112,8 +119,25 @@ public actor RenewalDeviceClient {
         } catch {
             try? await muxer.core.stop()
             try? await muxer.emproxy.stop()
-            throw RenewalDeviceError.connectionFailed
+            throw Self.connectionIssue(error, fallback: fallback)
         }
+    }
+
+    /// Retain only stable categories, never upstream error strings or payloads.
+    private nonisolated static func connectionIssue(_ error: Error, fallback: RenewalDeviceError) -> RenewalDeviceError {
+        if error is CancellationError { return .cancelled }
+        if let issue = error as? RenewalDeviceError { return issue }
+        if let issue = error as? MinimuxerError {
+            switch issue {
+            case .noConnection: return .wifiUnavailable
+            case .noVPN: return .vpnUnavailable
+            case .noDevice, .notReachable, .invalidVPN: return .tunnelUnreachable
+            case .invalidPairing, .pairingNotLoaded, .createLockdown, .getLockdownValue, .fetchUDID: return .pairingRejected
+            case .muxerNotListening, .notStarted, .connectionModeNotConfigured: return .transportUnavailable
+            default: break
+            }
+        }
+        return fallback
     }
 
     public func probe() async throws -> String {

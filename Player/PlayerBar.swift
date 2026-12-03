@@ -17,8 +17,9 @@ struct PlayerBar: View {
     @Bindable var viewModel: PlayerViewModel
     var actualColorScheme: ColorScheme = .dark
     @Binding var showFullscreenPlayer: Bool
+    var embeddedInSystemAccessory = false
+    var isInline = false
     @Environment(PlayerBarAppearance.self) private var appearance
-    @Environment(\.tabViewBottomAccessoryPlacement) private var accessoryPlacement
     @State private var showErrorDetails = false
 
     private var effectiveColorScheme: ColorScheme {
@@ -43,8 +44,8 @@ struct PlayerBar: View {
             onNext: { viewModel.next() },
             onError: viewModel.playbackError == nil ? nil : { showErrorDetails = true },
             onOpenWeb: viewModel.currentPlayerType == .webView ? { viewModel.revealWebPlayer() } : nil,
-            embeddedInSystemAccessory: true,
-            isInline: accessoryPlacement == .inline
+            embeddedInSystemAccessory: embeddedInSystemAccessory,
+            isInline: isInline
         ) {
             RemoteImage(url: viewModel.currentTrack?.thumbnailURL?.cardThumbnailURL) {
                 Rectangle().fill(.quaternary)
@@ -78,5 +79,20 @@ struct PlayerBar: View {
     }
 }
 
+/// Only instantiate this environment reader on systems providing a native
+/// tab accessory. iOS 18 renders the same player as a floating material card.
+@available(iOS 26.0, *)
+struct NativeAccessoryPlayerBar: View {
+    let viewModel: PlayerViewModel
+    let actualColorScheme: ColorScheme
+    @Binding var showFullscreenPlayer: Bool
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+
+    var body: some View {
+        PlayerBar(viewModel: viewModel, actualColorScheme: actualColorScheme,
+            showFullscreenPlayer: $showFullscreenPlayer,
+            embeddedInSystemAccessory: true, isInline: placement == .inline)
+    }
+}
 
 #endif

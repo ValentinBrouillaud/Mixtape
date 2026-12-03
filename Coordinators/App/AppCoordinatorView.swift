@@ -341,15 +341,22 @@ struct AppCoordinatorView: View {
             .accessibilityIdentifier(AccessibilityID.Sidebar.searchItem)
         }
         .environment(playerBarAppearance)
-        .environment(\.mixtapeMiniPlayerVisible, false)
+        .environment(\.mixtapeMiniPlayerVisible, playerManager.currentTrack != nil && !usesNativePlayerAccessory)
         .tabViewStyle(.sidebarAdaptable)
         .modifier(MixtapePlayerAccessory(isEnabled: playerManager.currentTrack != nil) {
-            PlayerBar(viewModel: coordinator.playerViewModel, actualColorScheme: colorScheme,
-                showFullscreenPlayer: $showFullscreenPlayer)
+            Group {
+                if #available(iOS 26.0, *) {
+                    NativeAccessoryPlayerBar(viewModel: coordinator.playerViewModel, actualColorScheme: colorScheme,
+                        showFullscreenPlayer: $showFullscreenPlayer)
+                } else {
+                    PlayerBar(viewModel: coordinator.playerViewModel, actualColorScheme: colorScheme,
+                        showFullscreenPlayer: $showFullscreenPlayer)
+                }
+            }
                 .environment(playerBarAppearance)
                 .matchedTransitionSource(id: "player", in: playerNamespace)
         })
-        .tabBarMinimizeBehavior(reduceMotion ? .never : .onScrollDown)
+        .mixtapeCompatTabBarMinimizeOnScrollDown(enabled: !reduceMotion)
         .fullScreenCover(isPresented: $showFullscreenPlayer) {
             fullscreenPlayer()
         }
@@ -383,6 +390,11 @@ struct AppCoordinatorView: View {
             SettingsView(viewModel: coordinator.settingsCoordinator.settingsViewModel)
                 .presentationDetents([.large])
         }
+    }
+
+    private var usesNativePlayerAccessory: Bool {
+        if #available(iOS 26.0, *) { return true }
+        return false
     }
 
     @ViewBuilder
@@ -456,9 +468,17 @@ private struct MixtapePlayerAccessory<Accessory: View>: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26.1, *) {
             content.tabViewBottomAccessory(isEnabled: isEnabled, content: accessory)
-        } else {
+        } else if #available(iOS 26.0, *) {
             content.tabViewBottomAccessory {
                 if isEnabled { accessory() }
+            }
+        } else {
+            content.overlay(alignment: .bottom) {
+                if isEnabled {
+                    accessory()
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 62)
+                }
             }
         }
     }
